@@ -429,6 +429,20 @@ System.Globalization.CultureInfo.CurrentCulture = savedCulture;
     Check(o3[3] == 255 && o3[0] != 0 || o3[1] != 0, "BC3 : toujours 4 couleurs, même si c0 < c1 (spécification D3D)");
     var o7 = new byte[64]; BcDecoder.DecodeBlock(BcDecoder.Format.Bc7, new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, o7);
     Check(o7.All(x => x == 0), "BC7 : bloc réservé (mode > 7) -> transparent noir, sans exception");
+    // BC6H (HDR) : blocs de référence décodés par un décodeur indépendant (validé contre Pillow sur les 14 modes) ; aperçu = Reinhard + gamma 2,2
+    foreach (var (zBlk, zExp) in new[] {
+        ("83FA3A51B386450B5733DB23E18DB361", "FFF68EFFFEF599FFFFF68EFFFFF68EFF72EDC5FF31E9CFFFFFF68EFFFFF787FFFFF87DFF1CE6D4FF31E9CFFFECF1B1FFFFF68EFF72EDC5FFFFF87DFFFCF3A3FF"),
+        ("58F0678B7433277ABAEAA94E6D012F32", "FFFEEEFFFFFEEEFFFFFEECFFFFFEEDFFFFFEEEFFFFFEECFFFFFEECFFFFFEECFFFFFEEFFFFFFEEFFFFFFEEBFFFFFEEDFFFFFEEAFFFFFEEAFFFFFEEAFFFFFEEAFF"),
+        ("9EAE06718F8B6B19AAF6F76D9324CB60", "FF19FFFFFF96FFFFC5605DFFFC94FFFFFC94FFFFFF76FFFFFF42FFFFE972DEFFE972DEFFFF42FFFFFF42FFFFF783FCFFE972DEFF604608FFFF12FFFFFF2FFFFF") })
+    {
+        var zGot = BcDecoder.Decode(BcDecoder.Format.Bc6, Convert.FromHexString(zBlk), 4, 4);
+        Check(zGot.SequenceEqual(Convert.FromHexString(zExp)), $"BC6H : bloc {zBlk[..6]}… identique à la référence");
+        var zDds = DdsReader.Decode(ImageFiles.DdsBytes(4, 4, 95, Convert.FromHexString(zBlk)), out var zInfo);
+        Check(zInfo.Decodable && zDds.Rgba.SequenceEqual(Convert.FromHexString(zExp)), $"BC6H : DDS {zBlk[..6]}… décodé (plus « non décodé »)");
+    }
+    var zRes = BcDecoder.Decode(BcDecoder.Format.Bc6, new byte[] { 0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 4, 4);
+    Check(zRes.Where((zv, zi) => zi % 4 != 3).All(zv => zv == 0) && zRes.Where((zv, zi) => zi % 4 == 3).All(zv => zv == 255), "BC6H : mode réservé -> noir opaque, sans exception");
+    Check(BcDecoder.Decode(BcDecoder.Format.Bc6, new byte[16], 7, 5).Length == 7 * 5 * 4, "BC6H : image non multiple de 4, taille w*h*4");
     Check(BcDecoder.Decode(BcDecoder.Format.Bc7, new byte[16], 3, 5).Length == 3 * 5 * 4, "décodage d'une image non multiple de 4 : taille w*h*4");
     Check(BcDecoder.Decode(BcDecoder.Format.Bc1, new byte[4], 8, 8).Length == 8 * 8 * 4, "données trop courtes : pas d'exception");
 
@@ -445,6 +459,29 @@ System.Globalization.CultureInfo.CurrentCulture = savedCulture;
         Check(inRange && uniq, $"Gfx10 {(d64 ? "64K" : "4K")} {w}x{h} bpe{bpe} : adresses de la mip 0 uniques et dans sa plage");
     }
     Check(Gfx10Layout.Create(true, 8, 8, 1, 3) == null, "Gfx10 : taille d'élément non gérée -> null (pas d'exception)");
+
+    {   // tableaux et cubes : valeurs de référence calculées par gfx10.py (gta6-explorer, MIT), indépendant de Gfx10Layout.cs
+        var zArr = Gfx10Layout.Create(false, 16, 16, 5, 16)!.WithSlices(4);
+        Check(zArr.Slices == 4 && !zArr.SliceMajor && zArr.Total == 32768, "Gfx10 tableau 16x16 x4 : 32 768 octets, niveau par niveau");
+        Check(zArr.Addr(0, 3, 5, 7) == 29552 && zArr.Addr(2, 1, 1, 2) == 5728 && zArr.Addr(4, 2, 0, 0) == 9216 && zArr.Addr(3, 0, 2, 1) == 1424,
+            "Gfx10 tableau : adresses identiques à la référence (dont les mips du tail)");
+        var zCube = Gfx10Layout.Create(false, 32, 32, 6, 8)!.WithCubeCopies(6, 2, null)!;
+        Check(zCube.SliceMajor && zCube.Slices == 6 && zCube.Base == 24576 && zCube.Total == 98304, "Gfx10 cube (2 copies) : base 24 576, total 98 304");
+        Check(zCube.Addr(0, 5, 3, 4) == 90440 && zCube.Addr(3, 2, 0, 1) == 50448 && zCube.Addr(5, 0, 0, 0) == 25344, "Gfx10 cube : adresses identiques à la référence");
+        var zCube2 = Gfx10Layout.Create(false, 32, 32, 6, 8)!.WithCubeCopies(6, 1, 0x30000)!;
+        Check(zCube2.Total == 270336 && zCube2.Addr(0, 5, 3, 4) == 262472, "Gfx10 cube : base lue dans la table de blocs (0x30000)");
+        Check(Gfx10Layout.Create(false, 32, 32, 6, 8)!.WithCubeCopies(6, 99, null) == null, "Gfx10 cube : plus de copies que d'unités -> null");
+        bool zDisjoint = true;
+        for (int zf = 0; zf < 6; zf++)
+            for (int zg = zf + 1; zg < 6; zg++)
+            {
+                var (zf0, zf1) = zCube.MipSpan(0, zf); var (zg0, zg1) = zCube.MipSpan(0, zg);
+                if (zf0 < zg1 && zg0 < zf1) zDisjoint = false;
+            }
+        Check(zDisjoint, "Gfx10 cube : les 6 faces de la mip 0 ne se recouvrent pas");
+        var zOne = Gfx10Layout.Create(true, 64, 64, 4, 16)!;
+        Check(zOne.Slices == 1 && zOne.Total == zOne.SliceBytes && zOne.Addr(1, 5, 6) == zOne.Addr(1, 0, 5, 6), "Gfx10 : une seule tranche, les anciennes signatures donnent les mêmes adresses");
+    }
 
     // PNG / DDS
     var px = new byte[4 * 3 * 4]; for (int i = 0; i < px.Length; i++) px[i] = (byte)(i * 7);
@@ -590,6 +627,72 @@ System.Globalization.CultureInfo.CurrentCulture = savedCulture;
             var imgC = TtpfImages.DecodeMip0(fsx, synthStore, synthStore.Textures[0], out var probC, new TtpfChunkCache());
             Check(imgC != null && probC == null && imgR != null && imgC.Rgba.SequenceEqual(imgR.Rgba), "cache de blocs : décodage d'une texture identique avec ou sans cache");
         }
+
+        // point d'accroche BCPack : sans décodeur, refus explicite ; avec un décodeur branché, le bloc est lu
+        {
+            Check(TtpfImages.Diagnose(synthStore, straddle).Issue == TextureIssue.BcPack, "Diagnose : bloc BCPack sans décodeur -> catégorie BcPack");
+            BcPackCodecs.Decoder = new ZFakeBcPack();
+            try
+            {
+                var zHook = TtpfImages.ReadVirtual(fsx, synthStore, 0x1000 + 0x8000, 16, out long zMiss);
+                Check(zMiss == 0 && zHook.All(zb => zb == 7), "BCPack : un décodeur branché fournit les octets du bloc");
+                Check(TtpfImages.Diagnose(synthStore, straddle).Ok, "Diagnose : bloc BCPack avec décodeur -> décodable");
+            }
+            finally { BcPackCodecs.Decoder = null; }
+            Check(TtpfImages.Diagnose(synthStore, straddle).Issue == TextureIssue.BcPack, "BCPack : décodeur retiré -> de nouveau refusé");
+        }
+
+        // textures synthétiques stockées sans compression : tableau, cube, 3D, formats 16 bits et RG8
+        {
+            (TtpfStore, MemoryStream, TtpfTexture) ZSynth(TtpfTexture zt0, Action<Gfx10Layout, byte[]> zfill)
+            {
+                int zm = TextureLayouts.MipCount(zt0);
+                var zt1 = zt0 with { Mips = zm };
+                var zl = TextureLayouts.LayoutFor(zt1, zm)!;
+                var zd = new byte[zl.Total];
+                zfill(zl, zd);
+                var zch = new List<TtpfChunk> { new(0, 0x1000, 0x00, 0), new(zd.Length, 0x1000 + zd.Length, 0x00, 0) };
+                return (new TtpfStore(zd.Length, (uint)(0x1000 + zd.Length), zch, new[] { zt1 }, 0x27A, new List<string>()), new MemoryStream(zd), zt1);
+            }
+
+            foreach (var (zName, zKind, zTile, zSlices) in new[] { ("tableau", 10, 1, 3), ("cube", 4, 9, 6) })
+            {
+                var (zst, zms, zt) = ZSynth(new TtpfTexture(0x22, 8, 8, 61, zKind, zTile, zSlices, 0, 0, 0x1000),
+                    (zl, zd) => { for (int zs = 0; zs < zSlices; zs++) for (int zy = 0; zy < 8; zy++) for (int zx = 0; zx < 8; zx++) zd[zl.Addr(0, zs, zx, zy)] = (byte)(zs * 40 + zy * 4 + zx); });
+                Check(TtpfImages.Diagnose(zst, zt).Ok && TtpfImages.SliceCount(zt) == zSlices, $"{zName} synthétique : décodable, {zSlices} tranches");
+                bool zAll = true;
+                for (int zs = 0; zs < zSlices; zs++)
+                {
+                    var zel = TtpfImages.ReadMipElements(zms, zst, zt, 0, out var zp, null, zs);
+                    if (zel == null) { zAll = false; continue; }
+                    for (int zi = 0; zi < 64; zi++) if (zel[zi] != (byte)(zs * 40 + (zi / 8) * 4 + zi % 8)) zAll = false;
+                }
+                Check(zAll, $"{zName} synthétique : chaque tranche retrouve son propre dégradé");
+                Check(TtpfImages.ReadMipElements(zms, zst, zt, 0, out var zbad, null, zSlices) == null && zbad != null, $"{zName} synthétique : tranche hors limites -> refus explicite");
+                var zdec = TtpfImages.DecodeMip(zms, zst, zt, 0, out _, null, 1);
+                Check(zdec != null && zdec.Rgba[0] == 40 && zdec.Rgba[3] == 255, $"{zName} synthétique : DecodeMip de la tranche 1 (RGBA)");
+            }
+
+            var (z3st, _, z3t) = ZSynth(new TtpfTexture(0x23, 8, 8, 61, 2, 1, 1, 0, 0, 0x1000), (zl, zd) => { });
+            var z3 = TtpfImages.Diagnose(z3st, z3t with { Kind = 6, Slices = 8 });
+            Check(z3.Issue == TextureIssue.Volume3D && z3.Message!.Contains("3D"), "Diagnose : texture 3D -> catégorie Volume3D, message précis");
+            Check(TtpfImages.Diagnose(z3st, z3t with { DxgiFormat = 26 }).Message == "format DXGI 26 non reconnu", "Diagnose : format inconnu -> « format DXGI 26 non reconnu »");
+            Check(TtpfImages.Diagnose(z3st, z3t with { TileMode = 6 }).Issue == TextureIssue.TileMode, "Diagnose : tuilage 6 -> catégorie TileMode");
+            Check(TtpfImages.Diagnose(z3st, z3t with { Kind = 4 }).Issue == TextureIssue.CubeTileMode, "Diagnose : cube sans tuilage de cube -> catégorie CubeTileMode");
+
+            // formats élargis : RG8, R16F, RGBA16F décodés en RGBA8
+            var (zrg, zrgm, zrgt) = ZSynth(new TtpfTexture(0x24, 8, 8, 49, 2, 1, 1, 0, 0, 0x1000), (zl, zd) => { for (int zy = 0; zy < 8; zy++) for (int zx = 0; zx < 8; zx++) { long za = zl.Addr(0, zx, zy); zd[za] = 10; zd[za + 1] = 20; } });
+            var zrgi = TtpfImages.DecodeMip0(zrgm, zrg, zrgt, out var zrgp);
+            Check(zrgi != null && zrgi.Rgba[0] == 10 && zrgi.Rgba[1] == 20 && zrgi.Rgba[2] == 0 && zrgi.Rgba[3] == 255, "RG8 : décodé (R, G, 0, 255)");
+            var (zhf, zhfm, zhft) = ZSynth(new TtpfTexture(0x25, 8, 8, 54, 2, 1, 1, 0, 0, 0x1000), (zl, zd) => { for (int zy = 0; zy < 8; zy++) for (int zx = 0; zx < 8; zx++) { long za = zl.Addr(0, zx, zy); zd[za] = 0x00; zd[za + 1] = 0x38; } });   // 0x3800 = 0,5
+            var zhfi = TtpfImages.DecodeMip0(zhfm, zhf, zhft, out _);
+            Check(zhfi != null && zhfi.Rgba[0] == 128 && zhfi.Rgba[2] == 128 && zhfi.Rgba[3] == 255, "R16F : 0,5 -> 128 (écrêté à 0-1)");
+            var (zqf, zqfm, zqft) = ZSynth(new TtpfTexture(0x26, 8, 8, 10, 2, 1, 1, 0, 0, 0x1000), (zl, zd) => { for (int zy = 0; zy < 8; zy++) for (int zx = 0; zx < 8; zx++) { long za = zl.Addr(0, zx, zy); zd[za + 1] = 0x3C; zd[za + 7] = 0x3C; } });   // R = 1,0 ; A = 1,0
+            var zqfi = TtpfImages.DecodeMip0(zqfm, zqf, zqft, out _);
+            Check(zqfi != null && zqfi.Rgba[0] == 255 && zqfi.Rgba[1] == 0 && zqfi.Rgba[3] == 255, "RGBA16F : R=1, G=0, A=1 -> 255, 0, 255");
+            var zbc2 = new TtpfTexture(0x27, 8, 8, 74, 2, 1, 1, 0, 0, 0x1000);
+            Check(TtpfImages.Diagnose(zrg, zbc2).Ok, "BC2 : n'est plus refusé");
+        }
     }
 }
 
@@ -603,4 +706,10 @@ sealed class ConflictModule : IFormatModule
     public IReadOnlyCollection<string> Extensions { get; } = new[] { ".bk2" };
     public SourceClassification Classify(string path, string extension) => new(SourceType.Video, "");
     public InspectionResult? Inspect(SourceFile file) => null;
+}
+
+sealed class ZFakeBcPack : IBcPackDecoder
+{
+    public bool CanDecode(int codec) => codec == 0x1C;
+    public byte[]? Decode(int codec, ReadOnlySpan<byte> packed, long virtualLength) => Enumerable.Repeat((byte)7, (int)virtualLength).ToArray();
 }

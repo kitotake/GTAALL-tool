@@ -1,13 +1,13 @@
 namespace GtaAll.Imaging;
 
 /// <summary>
-/// Décodeurs de blocs BC1, BC2, BC3, BC4, BC5 et BC7 vers RGBA8 (R, G, B, A), écrits d'après la spécification publique
+/// Décodeurs de blocs BC1, BC2, BC3, BC4, BC5, BC6H et BC7 vers RGBA8 (R, G, B, A), écrits d'après la spécification publique
 /// des formats Direct3D. Validés par comparaison avec un décodeur de référence indépendant (voir tests).
-/// BC6H (HDR) n'est pas géré.
+/// BC6H (HDR) : aperçu 8 bits tonemappé (voir <see cref="Bc6hDecoder"/>) ; les données d'origine restent intactes dans un DDS exporté.
 /// </summary>
 public static class BcDecoder
 {
-    public enum Format { Bc1, Bc3, Bc4, Bc5, Bc7, Bc2 }
+    public enum Format { Bc1, Bc3, Bc4, Bc5, Bc7, Bc2, Bc6, Bc6s }
 
     public static int BytesPerBlock(Format f) => f is Format.Bc1 or Format.Bc4 ? 8 : 16;
 
@@ -55,6 +55,8 @@ public static class BcDecoder
                     }
                     break;
                 }
+            case Format.Bc6: Bc6hDecoder.DecodeRgba(b, false, rgba); break;
+            case Format.Bc6s: Bc6hDecoder.DecodeRgba(b, true, rgba); break;
             default: Bc7(b, rgba); break;
         }
     }

@@ -20,9 +20,11 @@ public static class TextureExporter
     /// Décode la mip 0 de chaque ligne et écrit <c>nom.png</c> (et <c>nom.dds</c> si <paramref name="dds"/>) dans <paramref name="outDir"/>.
     /// Refuse un dossier de sortie situé dans le dossier de la source. Les textures non décodables sont comptées, pas essayées.
     /// L'annulation n'est pas une erreur : le bilan indique <see cref="ExportResult.Cancelled"/> et garde ce qui est déjà écrit.
+    /// <paramref name="allSlices"/> : pour un cube ou un tableau, un PNG par face/tranche (<c>nom_s0.png</c>…) et un seul DDS cubemap ou
+    /// tableau qui les contient toutes ; sinon, seule la première tranche est exportée.
     /// </summary>
     public static ExportResult ExportAll(string ttpfPath, TtpfStore st, IEnumerable<TextureRow> rows, string outDir, bool dds,
-                                         IProgress<ExportProgress>? progress = null, CancellationToken ct = default)
+                                         IProgress<ExportProgress>? progress = null, CancellationToken ct = default, bool allSlices = false)
     {
         var sourceDir = Path.GetDirectoryName(Path.GetFullPath(ttpfPath))!;
         SafeFileAccess.EnsureOutputOutsideSources(sourceDir, outDir);
@@ -46,19 +48,37 @@ public static class TextureExporter
             }
             else
             {
-                var img = TtpfImages.DecodeMip0(fs, st, r.Texture, out var problem, cache);
-                if (img == null)
+                int n = allSlices ? TtpfImages.SliceCount(r.Texture) : 1;
+                var imgs = new List<DecodedTexture>(n);
+                string? why = null;
+                for (int sl = 0; sl < n; sl++)
+                {
+                    var img = TtpfImages.DecodeMip(fs, st, r.Texture, 0, out var problem, cache, sl);
+                    if (img == null) { why = (n > 1 ? $"tranche {sl} : " : "") + (problem ?? "raison inconnue"); break; }
+                    imgs.Add(img);
+                }
+                if (why != null)
                 {
                     fail++;
-                    var why = problem ?? "raison inconnue";
                     reasons[why] = reasons.GetValueOrDefault(why) + 1;
                 }
                 else
                 {
                     var name = FileName(r.Texture);
                     if (!used.Add(name)) { name += "_" + r.Index; used.Add(name); } // deux textures de même hash/format/taille
-                    File.WriteAllBytes(Path.Combine(outDir, name + ".png"), ImageFiles.PngBytes(img.Rgba, img.Width, img.Height));
-                    if (dds) File.WriteAllBytes(Path.Combine(outDir, name + ".dds"), ImageFiles.DdsBytes(img.Width, img.Height, r.Texture.DxgiFormat, img.RawElements));
+                    for (int sl = 0; sl < imgs.Count; sl++)
+                    {
+                        var png = ImageFiles.PngBytes(imgs[sl].Rgba, imgs[sl].Width, imgs[sl].Height);
+                        File.WriteAllBytes(Path.Combine(outDir, (imgs.Count > 1 ? $"{name}_s{sl}" : name) + ".png"), png);
+                    }
+                    if (dds)
+                    {
+                        var all = new byte[imgs.Sum(i => i.RawElements.Length)];
+                        int at = 0;
+                        foreach (var i in imgs) { i.RawElements.CopyTo(all, at); at += i.RawElements.Length; }
+                        File.WriteAllBytes(Path.Combine(outDir, name + ".dds"),
+                            ImageFiles.DdsBytes(imgs[0].Width, imgs[0].Height, r.Texture.DxgiFormat, all, imgs.Count, TtpfImages.IsCube(r.Texture)));
+                    }
                     ok++;
                 }
                 done++;

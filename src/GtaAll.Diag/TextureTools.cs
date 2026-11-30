@@ -77,16 +77,25 @@ internal static class TextureTools
     {
         int shown = 0, ok = 0, total = list.Count;
         var reasons = new Dictionary<string, int>();
+        var byIssue = new Dictionary<TextureIssue, int>();
         Console.WriteLine($"{"#",5}  {"hash",-16}  {"taille",-11} {"format",-11} {"mips",4}  état");
         for (int i = 0; i < list.Count; i++)
         {
             var t = list[i];
-            var why = TtpfImages.Unavailable(st, t);
-            if (why == null) ok++; else reasons[why] = reasons.GetValueOrDefault(why) + 1;
+            var diag = TtpfImages.Diagnose(st, t);
+            var why = diag.Message;
+            if (why == null) ok++;
+            else { reasons[why] = reasons.GetValueOrDefault(why) + 1; byIssue[diag.Issue] = byIssue.GetValueOrDefault(diag.Issue) + 1; }
             if (shown < max) { shown++; Console.WriteLine($"{i,5}  {t.Hash:X16}  {$"{t.Width}x{t.Height}",-11} {t.FormatName,-11} {t.Mips,4}  {why ?? "ok"}"); }
         }
         if (shown < total) Console.WriteLine($"... {total - shown} ligne(s) non affichée(s) : ajoute --max {total} pour tout voir.");
         Console.WriteLine($"{ok} décodable(s) sur {total}.");
+        if (byIssue.Count > 0)
+        {
+            Console.WriteLine("Par cause :");
+            foreach (var kv in byIssue.OrderByDescending(k => k.Value)) Console.WriteLine($"  x{kv.Value} : {TextureDiagnosis.Label(kv.Key)}");
+            Console.WriteLine("Détail :");
+        }
         foreach (var kv in reasons.OrderByDescending(k => k.Value)) Console.WriteLine($"  x{kv.Value} : {kv.Key}");
         return 0;
     }

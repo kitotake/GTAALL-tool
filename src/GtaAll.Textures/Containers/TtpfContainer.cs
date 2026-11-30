@@ -8,8 +8,9 @@ namespace GtaAll.Textures.Containers;
 
 /// <summary>
 /// Un magasin TTPF vu comme un dossier de textures. Chaque texture est exposée comme un fichier <c>.dds</c> virtuel (mip 0, format d'origine,
-/// disposition Gfx10 défaite) : l'aperçu et la conversion passent donc par le module Images. Les textures qu'on ne sait pas décoder
-/// (blocs BCPack, cubes…) sont listées mais marquées indisponibles, jamais affichées fausses.
+/// disposition Gfx10 défaite) : l'aperçu et la conversion passent donc par le module Images. Un cube est exposé en DDS cubemap (6 faces) ;
+/// un tableau, par sa première tranche (les autres : export en lot avec toutes les tranches). Les textures qu'on ne sait pas décoder
+/// (blocs BCPack, textures 3D…) sont listées mais marquées indisponibles avec la cause précise, jamais affichées fausses.
 /// </summary>
 public sealed class TtpfContainer : IResourceContainer
 {
@@ -28,19 +29,22 @@ public sealed class TtpfContainer : IResourceContainer
         _store = TtpfInspector.Read(_path);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int bad = 0;
-        foreach (var row in TextureCatalog.Build(_store))
+        var rows = TextureCatalog.Build(_store);
+        foreach (var row in rows)
         {
             var t = row.Texture;
             var name = TextureExporter.FileName(t);
             if (!used.Add(name)) { name += "_" + row.Index; used.Add(name); }
             var fmt = TextureLayouts.FromDxgi(t.DxgiFormat);
             int bd = TextureLayouts.BlockDim(fmt), bpe = TextureLayouts.BytesPerElement(fmt);
-            long raw = bpe == 0 ? -1 : (long)((t.Width + bd - 1) / bd) * ((t.Height + bd - 1) / bd) * bpe;
+            int faces = TtpfImages.IsCube(t) ? TtpfImages.SliceCount(t) : 1;
+            long raw = bpe == 0 ? -1 : (long)((t.Width + bd - 1) / bd) * ((t.Height + bd - 1) / bd) * bpe * faces;
+            string extra = faces > 1 ? $" · cube, {faces} faces" : t.Slices > 1 && t.Kind != 6 ? $" · tableau de {t.Slices} (tranche 0)" : "";
             if (row.Reason != null) bad++;
             _items.Add(new ResourceItem(name + ".dds", name + ".dds", false)
             {
                 Size = raw < 0 ? -1 : raw + DdsHeaderSize,
-                Detail = $"{t.Width}×{t.Height} · {t.FormatName} · {t.Mips} mip(s)",
+                Detail = $"{t.Width}×{t.Height} · {t.FormatName} · {t.Mips} mip(s)" + extra,
                 Unavailable = row.Reason == null ? null : "Texture non décodable : " + row.Reason,
                 Tag = row,
                 Category = ResourceCategory.Image,
@@ -50,7 +54,7 @@ public sealed class TtpfContainer : IResourceContainer
         }
         Notice = bad == 0
             ? $"{_items.Count:N0} texture(s). Chaque texture est présentée en DDS (mip 0)."
-            : $"{_items.Count:N0} texture(s), dont {bad:N0} non décodable(s) (blocs BCPack, cubes, formats non gérés) : listées en grisé.";
+            : $"{_items.Count:N0} texture(s), dont {bad:N0} non décodable(s) ({TextureCatalog.Summarize(rows)}) : listées en grisé, la cause est indiquée sur chacune.";
     }
 
     public string Id { get; }
@@ -65,15 +69,23 @@ public sealed class TtpfContainer : IResourceContainer
     {
         if (item.Tag is not TextureRow row) throw new InvalidOperationException("Élément inconnu de ce magasin.");
         if (item.Unavailable != null) throw new NotSupportedException(item.Unavailable);
-        byte[]? el; string? problem;
+        var t = row.Texture;
+        int faces = TtpfImages.IsCube(t) ? TtpfImages.SliceCount(t) : 1;
+        var parts = new List<byte[]>(faces);
         lock (_gate)
         {
             using var fs = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            el = TtpfImages.ReadMipElements(fs, _store, row.Texture, 0, out problem, _chunks);
+            for (int s = 0; s < faces; s++)
+            {
+                var el = TtpfImages.ReadMipElements(fs, _store, t, 0, out var problem, _chunks, s);
+                if (el == null) throw new NotSupportedException(faces > 1 ? $"face {s} : {problem ?? "décodage impossible"}" : problem ?? "décodage impossible");
+                parts.Add(el);
+            }
         }
-        if (el == null) throw new NotSupportedException(problem ?? "décodage impossible");
-        var t = row.Texture;
-        return new MemoryStream(ImageFiles.DdsBytes(t.Width, t.Height, t.DxgiFormat, el), writable: false);
+        var all = new byte[parts.Sum(p => p.Length)];
+        int at = 0;
+        foreach (var p in parts) { p.CopyTo(all, at); at += p.Length; }
+        return new MemoryStream(ImageFiles.DdsBytes(t.Width, t.Height, t.DxgiFormat, all, faces, cube: faces > 1), writable: false);
     }
 
     public void Dispose() { }

@@ -10,15 +10,15 @@ public sealed record DdsInfo(int Width, int Height, int MipCount, string FormatN
 }
 
 /// <summary>
-/// Lecteur DDS : en-tête classique et DX10, formats compressés BC1 à BC5 et BC7, formats non compressés usuels
-/// (masques de bits 8/16/24/32 bits, luminance, alpha, R8, RG8, R16, RGBA16, RGBA16 flottant). BC6H (HDR) n'est pas décodé.
+/// Lecteur DDS : en-tête classique et DX10, formats compressés BC1 à BC7 (BC6H en aperçu tonemappé), formats non compressés usuels
+/// (masques de bits 8/16/24/32 bits, luminance, alpha, R8, RG8, R16, RGBA16, RGBA16 flottant). Variante BC6H signée (DXGI 96) : non vérifiée contre un décodeur indépendant.
 /// Pour les cubes, volumes et tableaux, c'est la première face, tranche ou entrée qui est affichée.
 /// </summary>
 public static class DdsReader
 {
     public static bool HasSignature(ReadOnlySpan<byte> d) => d.Length >= 4 && d[..4].SequenceEqual("DDS "u8);
 
-    private enum Kind { Bc1, Bc2, Bc3, Bc4, Bc5, Bc6, Bc7, Masked, Rgba8, Bgra8, Bgrx8, R8, A8, Rg8, R16, Rgba16, Rgba16f, R16f, Unsupported }
+    private enum Kind { Bc1, Bc2, Bc3, Bc4, Bc5, Bc6, Bc6s, Bc7, Masked, Rgba8, Bgra8, Bgrx8, R8, A8, Rg8, R16, Rgba16, Rgba16f, R16f, Unsupported }
 
     private sealed record Layout(Kind Kind, string Name, int BitsPerPixel, uint RMask = 0, uint GMask = 0, uint BMask = 0, uint AMask = 0, bool Luminance = false);
 
@@ -47,7 +47,7 @@ public static class DdsReader
     private static long MipSize(Layout l, int w, int h) => l.Kind switch
     {
         Kind.Bc1 or Kind.Bc4 => (long)((w + 3) / 4) * ((h + 3) / 4) * 8,
-        Kind.Bc2 or Kind.Bc3 or Kind.Bc5 or Kind.Bc6 or Kind.Bc7 => (long)((w + 3) / 4) * ((h + 3) / 4) * 16,
+        Kind.Bc2 or Kind.Bc3 or Kind.Bc5 or Kind.Bc6 or Kind.Bc6s or Kind.Bc7 => (long)((w + 3) / 4) * ((h + 3) / 4) * 16,
         _ => (long)((w * l.BitsPerPixel + 7) / 8) * h
     };
 
@@ -104,7 +104,7 @@ public static class DdsReader
         }
         else layout = new(Kind.Unsupported, "format de pixels inconnu", 0);
 
-        bool ok = layout.Kind != Kind.Unsupported && layout.Kind != Kind.Bc6;
+        bool ok = layout.Kind != Kind.Unsupported;
         return (new DdsInfo(w, h, mips, layout.Name, cube, volume, array, dx10, ok) { DataOffset = offset }, layout);
     }
 
@@ -115,7 +115,8 @@ public static class DdsReader
         >= 76 and <= 78 => new(Kind.Bc3, "BC3", 8),
         >= 79 and <= 81 => new(Kind.Bc4, "BC4", 4),
         >= 82 and <= 84 => new(Kind.Bc5, "BC5", 8),
-        94 or 95 or 96 => new(Kind.Bc6, "BC6H (HDR)", 8),
+        94 or 95 => new(Kind.Bc6, "BC6H (HDR)", 8),
+        96 => new(Kind.Bc6s, "BC6H signé (HDR)", 8),
         >= 97 and <= 99 => new(Kind.Bc7, "BC7", 8),
         >= 27 and <= 32 => new(Kind.Rgba8, "RGBA8", 32),
         87 or 90 or 91 => new(Kind.Bgra8, "BGRA8", 32),
@@ -140,6 +141,8 @@ public static class DdsReader
             case Kind.Bc3: return BcDecoder.Decode(BcDecoder.Format.Bc3, data, w, h);
             case Kind.Bc4: return BcDecoder.Decode(BcDecoder.Format.Bc4, data, w, h);
             case Kind.Bc5: return BcDecoder.Decode(BcDecoder.Format.Bc5, data, w, h);
+            case Kind.Bc6: return BcDecoder.Decode(BcDecoder.Format.Bc6, data, w, h);
+            case Kind.Bc6s: return BcDecoder.Decode(BcDecoder.Format.Bc6s, data, w, h);
             case Kind.Bc7: return BcDecoder.Decode(BcDecoder.Format.Bc7, data, w, h);
         }
         var o = new byte[w * h * 4];

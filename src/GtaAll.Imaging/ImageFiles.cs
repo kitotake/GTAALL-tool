@@ -57,6 +57,33 @@ public static class ImageFiles
         return o;
     }
 
+    /// <summary>
+    /// DDS à une mip et plusieurs tranches, en-tête DX10 : tableau 2D, ou cubemap si <paramref name="cube"/> et si le nombre de tranches est un
+    /// multiple de 6. <paramref name="elements"/> contient les tranches l'une après l'autre (toutes de même taille).
+    /// Pour une seule tranche, identique à <see cref="DdsBytes(int, int, int, ReadOnlySpan{byte})"/>.
+    /// </summary>
+    public static byte[] DdsBytes(int w, int h, int dxgi, ReadOnlySpan<byte> elements, int slices, bool cube)
+    {
+        slices = Math.Max(1, slices);
+        if (slices == 1) return DdsBytes(w, h, dxgi, elements);
+        if (elements.Length % slices != 0) throw new ArgumentException("les tranches doivent avoir la même taille");
+        cube = cube && slices % 6 == 0;
+        var hd = new byte[4 + 124 + 20];
+        "DDS "u8.CopyTo(hd);
+        void U(int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(hd.AsSpan(o), v);
+        U(4, 124); U(8, 0x1007 | 0x80000);
+        U(12, (uint)h); U(16, (uint)w); U(20, (uint)(elements.Length / slices));   // taille d'une tranche
+        U(28, 1);
+        U(76, 32); U(80, 4); "DX10"u8.CopyTo(hd.AsSpan(84));
+        U(108, 0x1000 | 0x8);                          // texture, complexe
+        if (cube) U(112, 0x200 | 0xFC00);              // cubemap, six faces
+        U(128, (uint)dxgi); U(132, 3); U(136, cube ? 4u : 0u);
+        U(140, (uint)(cube ? slices / 6 : slices));    // un cube = 6 tranches ; tableau : nombre de tranches
+        var o = new byte[hd.Length + elements.Length];
+        hd.CopyTo(o, 0); elements.CopyTo(o.AsSpan(hd.Length));
+        return o;
+    }
+
     /// <summary>Copie des pixels RGBA en BGRA (ordre attendu par WPF, PixelFormats.Bgra32). <paramref name="opaque"/> force l'alpha à 255.</summary>
     public static byte[] RgbaToBgra(byte[] rgba, bool opaque = false)
     {

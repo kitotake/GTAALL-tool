@@ -3,7 +3,7 @@ using GtaAll.Core.Formats;
 namespace GtaAll.Textures.Decoding;
 
 /// <summary>Une ligne de la liste de textures d'un magasin TTPF (aucun pixel lu : seulement l'index et l'état de décodage).</summary>
-public sealed record TextureRow(int Index, TtpfTexture Texture, string? Reason)
+public sealed record TextureRow(int Index, TtpfTexture Texture, string? Reason, TextureIssue Issue = TextureIssue.None)
 {
     public string Hash => Texture.Hash.ToString("X16");
     public string SizeText => $"{Texture.Width}×{Texture.Height}";
@@ -23,8 +23,24 @@ public static class TextureCatalog
     {
         var rows = new List<TextureRow>(st.Textures.Count);
         for (int i = 0; i < st.Textures.Count; i++)
-            rows.Add(new TextureRow(i, st.Textures[i], TtpfImages.Unavailable(st, st.Textures[i])));
+        {
+            var d = TtpfImages.Diagnose(st, st.Textures[i]);
+            rows.Add(new TextureRow(i, st.Textures[i], d.Message, d.Issue));
+        }
         return rows;
+    }
+
+    /// <summary>
+    /// Bilan des textures non décodables par cause, de la plus fréquente à la moins fréquente
+    /// (par exemple « 12 en blocs BCPack, 3 textures 3D »). Chaîne vide s'il n'y en a aucune.
+    /// </summary>
+    public static string Summarize(IEnumerable<TextureRow> rows)
+    {
+        var parts = rows.Where(r => !r.Decodable)
+            .GroupBy(r => r.Issue)
+            .OrderByDescending(g => g.Count())
+            .Select(g => $"{g.Count():N0} {TextureDiagnosis.Label(g.Key)}");
+        return string.Join(", ", parts);
     }
 
     /// <summary>

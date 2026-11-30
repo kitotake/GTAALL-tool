@@ -4,7 +4,7 @@ namespace GtaAll.Core.Formats;
 
 /// <summary>Une texture décrite par l'index ETPF d'un magasin TTPF (aucun pixel n'est lu).</summary>
 public sealed record TtpfTexture(ulong Hash, int Width, int Height, int DxgiFormat, int Kind, int TileMode, int Slices, int MipField,
-    ulong Loc = 0, long Virt = 0, int Mips = 1, long DataSize = 0)
+    ulong Loc = 0, long Virt = 0, int Mips = 1, long DataSize = 0, long? CubeBase = null)
 {
     public string FormatName => TtpfInspector.DxgiName(DxgiFormat);
     public string KindName => Kind switch { 2 => "2D", 4 => "cube", 6 => "3D", 10 => "tableau 2D", _ => $"type {Kind}" };
@@ -94,8 +94,32 @@ public static class TtpfInspector
         }
         if (tex.Select(x => x.Hash).Distinct().Count() != tex.Count) warn.Add("Hash de texture en double dans l'index.");
         warn.Add("Le champ de mipmaps du descripteur peut sous-estimer le nombre réel : valeur brute affichée, non corrigée.");
+        AssignCubeBases(tex, chunks);
         var fixedTex = GtaAll.Textures.Decoding.TextureLayouts.Resolve(tex, virt);
         return new TtpfStore(len, virt, chunks, fixedTex, ver, warn);
+    }
+
+    /// <summary>
+    /// Cubes (tile 9-12) : la table de blocs donne la distance entre le début de la texture et la copie pleine résolution. La texture
+    /// commence sur un bloc ; la copie pleine résolution est le bloc (tile − 8) − 1 positions plus loin. Sans bloc correspondant,
+    /// <see cref="TtpfTexture.CubeBase"/> reste null et la disposition est recalculée.
+    /// </summary>
+    private static void AssignCubeBases(List<TtpfTexture> tex, List<TtpfChunk> chunks)
+    {
+        Dictionary<long, int>? byVirt = null;
+        for (int i = 0; i < tex.Count; i++)
+        {
+            var t = tex[i];
+            if (!GtaAll.Textures.Decoding.TextureLayouts.IsCubeTile(t.TileMode)) continue;
+            if (byVirt == null)
+            {
+                byVirt = new Dictionary<long, int>();
+                for (int c = 0; c < chunks.Count; c++) byVirt.TryAdd(chunks[c].VirtualOffset, c);
+            }
+            int n = t.TileMode - 8;
+            if (byVirt.TryGetValue(t.Virt, out int at) && at + n - 1 < chunks.Count)
+                tex[i] = t with { CubeBase = chunks[at + n - 1].VirtualOffset - t.Virt };
+        }
     }
 
     public static InspectionResult Inspect(string path, long fileLength)

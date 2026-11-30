@@ -3,9 +3,11 @@ using System.Numerics;
 namespace GtaAll.Textures.Decoding;
 
 /// <summary>
-/// Disposition mémoire AMD Gfx10 (RDNA2 / Xbox Series) d'une texture 2D à une tranche : modes SW_4KB_S (tile 1-3) et
+/// Disposition mémoire AMD Gfx10 (RDNA2 / Xbox Series) d'une texture 2D : modes SW_4KB_S (tile 1-3 ; 9-12 pour les cubes) et
 /// SW_64KB_D (tile 0), sans XOR de pipe/bank. Mipmaps stockées de la plus petite à la plus grande (mip 0 en dernier),
 /// petites mips regroupées dans un bloc « mip tail ».
+/// Tableaux (<see cref="WithSlices"/>) : niveau par niveau, les tranches d'un niveau côte à côte. Cubes (<see cref="WithCubeCopies"/>) :
+/// la copie pleine résolution range les tranches l'une après l'autre, chacune avec toute sa chaîne de mips.
 /// Réécriture C# d'après la description de SixNG (gfx10.rs, GPL-3.0, mesurée sur les magasins) et d'AMD addrlib (MIT).
 /// Les équations de bits sont des données de format ; la correction est vérifiée sur le fichier réel (voir tests/rapport).
 /// </summary>
@@ -31,16 +33,29 @@ public sealed class Gfx10Layout
     public sealed record MipPlace(int W, int H, long Offset, (int x, int y)? Tail);
 
     private readonly (byte axis, byte bit)[] _eq;
+    private readonly MipPlace[] _mips;
     public int Bpe { get; }
     public int BlockW { get; }
     public int BlockH { get; }
     public long BlockBytes { get; }
-    public IReadOnlyList<MipPlace> Mips { get; }
+    public IReadOnlyList<MipPlace> Mips => _mips;
     /// <summary>Octets d'une tranche (toute la chaîne de mips).</summary>
     public long SliceBytes { get; }
+    /// <summary>Nombre de tranches : 1 pour une texture 2D simple, 6 faces pour un cube, N pour un tableau.</summary>
+    public int Slices { get; }
+    /// <summary>true : chaque tranche est rangée avec toute sa chaîne de mips (cubes) ; false : niveau par niveau (tableaux).</summary>
+    public bool SliceMajor { get; }
+    /// <summary>Décalage de la tranche 0 (cubes : après les copies de plus basse résolution). 0 sinon.</summary>
+    public long Base { get; }
+    /// <summary>Octets de la texture entière (toutes mips, toutes tranches).</summary>
+    public long Total { get; }
 
-    private Gfx10Layout((byte, byte)[] eq, int bpe, int bw, int bh, long bs, MipPlace[] mips, long sliceBytes)
-    { _eq = eq; Bpe = bpe; BlockW = bw; BlockH = bh; BlockBytes = bs; Mips = mips; SliceBytes = sliceBytes; }
+    private Gfx10Layout((byte, byte)[] eq, int bpe, int bw, int bh, long bs, MipPlace[] mips, long sliceBytes,
+        int slices = 1, bool sliceMajor = false, long baseOffset = 0, long total = -1)
+    {
+        _eq = eq; Bpe = bpe; BlockW = bw; BlockH = bh; BlockBytes = bs; _mips = mips; SliceBytes = sliceBytes;
+        Slices = slices; SliceMajor = sliceMajor; Base = baseOffset; Total = total >= 0 ? total : sliceBytes * slices;
+    }
 
     /// <summary>Octets pour <paramref name="slices"/> tranches (tableaux : niveau par niveau, toutes tranches ensemble).</summary>
     public long TotalFor(int slices) => SliceBytes * Math.Max(1, slices);
@@ -97,37 +112,95 @@ public sealed class Gfx10Layout
     /// <summary>Octets de la mip <paramref name="m"/> pour une tranche (le bloc entier pour les mips du tail).</summary>
     public long LevelBytes(int m)
     {
-        var p = Mips[m];
+        var p = _mips[m];
         return p.Tail != null ? BlockBytes : (long)CeilDiv(p.W, BlockW) * BlockW * CeilDiv(p.H, BlockH) * BlockH * Bpe;
     }
 
-    /// <summary>Plage [début, fin) que la mip occupe dans la texture (tranche 0 ; une seule tranche supposée).</summary>
-    public (long start, long end) MipSpan(int m)
+    /// <summary>
+    /// Même disposition pour un tableau de <paramref name="n"/> tranches : niveau par niveau, du plus petit au plus grand,
+    /// les tranches d'un niveau l'une derrière l'autre (le bloc de queue de chaque tranche d'abord, puis la mip k de chaque tranche…).
+    /// </summary>
+    public Gfx10Layout WithSlices(int n)
     {
-        long a = Mips[m].Tail != null ? 0 : Mips[m].Offset;
+        n = Math.Max(1, n);
+        return new Gfx10Layout(_eq, Bpe, BlockW, BlockH, BlockBytes, _mips, SliceBytes, n, false, 0, SliceBytes * n);
+    }
+
+    /// <summary>
+    /// Disposition des cubes (tile 9-12) : la copie pleine résolution range les <paramref name="slices"/> faces l'une après l'autre,
+    /// chacune avec toute sa chaîne de mips. Elle est précédée de copies plus petites (tile − 8 copies au total). <paramref name="cubeBase"/> :
+    /// distance entre le début de la texture et la copie pleine résolution, lue dans la table de blocs ; sinon elle est recalculée
+    /// (chaque copie est un bloc ; au-delà de 128 Kio un bloc est arrondi à 64 Kio). Retourne null si <paramref name="copies"/>
+    /// dépasse le nombre d'unités de la chaîne.
+    /// </summary>
+    public Gfx10Layout? WithCubeCopies(int slices, int copies, long? cubeBase)
+    {
+        int first = _mips.Length;
+        for (int i = 0; i < _mips.Length; i++) if (_mips[i].Tail != null) { first = i; break; }
+        bool tail = first < _mips.Length;
+        int units = first + (tail ? 1 : 0);
+        if (copies <= 0 || copies > units) return null;
+        long s = Math.Max(1, slices);
+        // octets de la chaîne d'une tranche jusqu'à l'unité j incluse (une unité = le bloc de queue, ou une mip au-dessus)
+        long Chain(int j)
+        {
+            if (tail && j == 0) return BlockBytes;
+            int m = first - (j + 1 - (tail ? 1 : 0));
+            return _mips[m].Offset + LevelBytes(m);
+        }
+        static long Pad(long v) => v > (128 << 10) ? (v + 0xFFFF) / 0x10000 * 0x10000 : v;
+        long baseOffset = 0;
+        if (cubeBase.HasValue) baseOffset = cubeBase.Value;
+        else for (int c = 0; c < copies - 1; c++) baseOffset += Pad(s * Chain(units - copies + c));
+        return new Gfx10Layout(_eq, Bpe, BlockW, BlockH, BlockBytes, _mips, SliceBytes, (int)s, true, baseOffset, baseOffset + s * SliceBytes);
+    }
+
+    /// <summary>Début, dans la texture, de la mip <paramref name="m"/> de la tranche <paramref name="slice"/>.</summary>
+    private long LevelStart(int m, int slice)
+    {
+        var p = _mips[m];
+        if (SliceMajor) return Base + slice * SliceBytes + (p.Tail != null ? 0 : p.Offset);
+        long b = p.Tail != null ? 0 : p.Offset * Slices;
+        return b + slice * LevelBytes(m);
+    }
+
+    /// <summary>Plage [début, fin) que la mip occupe dans la texture (tranche 0).</summary>
+    public (long start, long end) MipSpan(int m) => MipSpan(m, 0);
+
+    /// <summary>Plage [début, fin) que la mip <paramref name="m"/> de la tranche <paramref name="slice"/> occupe dans la texture.</summary>
+    public (long start, long end) MipSpan(int m, int slice)
+    {
+        long a = LevelStart(m, slice);
         return (a, a + LevelBytes(m));
     }
 
     /// <summary>Adresse en octets de l'élément (x, y) de la mip m, tranche 0.</summary>
-    public long Addr(int m, int x, int y)
+    public long Addr(int m, int x, int y) => Addr(m, 0, x, y);
+
+    /// <summary>Adresse en octets de l'élément (x, y) de la mip m de la tranche <paramref name="slice"/>.</summary>
+    public long Addr(int m, int slice, int x, int y)
     {
-        var p = Mips[m];
-        if (p.Tail is { } t) return InBlock(x + t.x, y + t.y) * Bpe;
+        var p = _mips[m];
+        long b = LevelStart(m, slice);
+        if (p.Tail is { } t) return b + InBlock(x + t.x, y + t.y) * Bpe;
         long pitch = CeilDiv(p.W, BlockW);
         long blk = (long)(y / BlockH) * pitch + x / BlockW;
-        return p.Offset + blk * BlockBytes + InBlock(x % BlockW, y % BlockH) * Bpe;
+        return b + blk * BlockBytes + InBlock(x % BlockW, y % BlockH) * Bpe;
     }
 
-    /// <summary>Éléments en ordre ligne par ligne de la mip m. <paramref name="src"/> commence à <paramref name="srcStart"/>
+    /// <summary>Éléments en ordre ligne par ligne de la mip m (tranche 0). <paramref name="src"/> commence à <paramref name="srcStart"/>
     /// (adresse dans la texture). Les octets absents restent à zéro.</summary>
-    public byte[] Untile(ReadOnlySpan<byte> src, long srcStart, int m)
+    public byte[] Untile(ReadOnlySpan<byte> src, long srcStart, int m) => Untile(src, srcStart, m, 0);
+
+    /// <summary>Comme <see cref="Untile(ReadOnlySpan{byte}, long, int)"/> pour la tranche <paramref name="slice"/>.</summary>
+    public byte[] Untile(ReadOnlySpan<byte> src, long srcStart, int m, int slice)
     {
-        var p = Mips[m];
+        var p = _mips[m];
         var o = new byte[(long)p.W * p.H * Bpe];
         for (int y = 0; y < p.H; y++)
             for (int x = 0; x < p.W; x++)
             {
-                long s = Addr(m, x, y) - srcStart;
+                long s = Addr(m, slice, x, y) - srcStart;
                 if (s >= 0 && s + Bpe <= src.Length)
                     src.Slice((int)s, Bpe).CopyTo(o.AsSpan((int)(((long)y * p.W + x) * Bpe), Bpe));
             }

@@ -38,11 +38,11 @@ dotnet run -c Release --project tests/GtaAll.Viewer.Tests      # visionneuse : 3
 
 | Module | Ce qui est géré | Limites connues |
 |---|---|---|
-| **Images** | PNG (tous types, 1 à 16 bits, entrelacé), DDS (BC1, BC2, BC3, BC4, BC5, BC7, RGBA/BGRA, 565, luminance, alpha, 16 bits), BMP, TGA ; JPEG, GIF, TIFF, ICO, WebP via le décodeur Windows (WIC). Export PNG/BMP/TGA | BC6H (HDR) non décodé ; DDS cube/volume/tableau : première face seulement ; mip 0 uniquement ; BMP compressé en RLE refusé |
+| **Images** | PNG (tous types, 1 à 16 bits, entrelacé), DDS (BC1, BC2, BC3, BC4, BC5, BC6H, BC7, RGBA/BGRA, 565, luminance, alpha, 16 bits), BMP, TGA ; JPEG, GIF, TIFF, ICO, WebP via le décodeur Windows (WIC). Export PNG/BMP/TGA | BC6H : aperçu 8 bits tonemappé (le DDS d'origine reste intact) ; DDS cube/volume/tableau : première face seulement ; mip 0 uniquement ; BMP compressé en RLE refusé |
 | **Audio** | WAV (PCM 8/16/24/32 bits, flottant, A-law, µ-law), OGG Vorbis, Opus (mono/stéréo). Export WAV 16 bits | Opus multicanal (mappage ≠ 0) refusé ; AWC reconnu par en-tête seulement, **pas de lecture** ; audio décodé en mémoire (plafond 256 Mo) |
 | **Archives ZIP** | Arborescence, sous-dossiers, ZIP imbriqués, ZIP64 ; entrées > 64 Mo lues en flux | Entrées chiffrées non gérées (message d'erreur) ; chemins `..` ignorés |
 | **Archives RPF9** | Indexation par repérage des flux zlib (index mis en cache sur disque), aperçu, export brut | **Noms d'origine indisponibles** (table des matières chiffrée, aucun déchiffrement tenté) ; autres versions de RPF refusées explicitement |
-| **Textures TTPF** | Chaque texture = un `.dds` virtuel : BC1, BC3, BC4, BC5, BC7, RGBA8, BGRA8, R8 | Blocs BCPack, BC6H, formats 16 bits, cubes/tableaux/3D : listés en grisé avec la raison, jamais affichés faux |
+| **Textures TTPF** | Chaque texture = un `.dds` virtuel : BC1 à BC7 (dont BC6H), RGBA8, BGRA8, R8, RG8, R16, R16F, RGBA16, RGBA16F ; cubes (DDS cubemap à 6 faces) ; tableaux (tranche 0 à l'aperçu, toutes les tranches à l'export en lot) | Blocs BCPack (aucun décodeur livré, point d'accroche prévu), textures 3D : listés en grisé avec la cause précise, jamais affichés faux. Voir `docs/TEXTURES-NON-DECODABLES.md` |
 | **Texte et données** | Texte (encodage détecté), XML et JSON indentés (DTD refusée), PSO/RBF reconnus par signature | Aperçu limité à 1 Mo ; PSO/RBF en hexadécimal (pas d'analyse de structure) |
 | **Vidéo** | En-tête Bink 1/2 | Pas de lecture |
 

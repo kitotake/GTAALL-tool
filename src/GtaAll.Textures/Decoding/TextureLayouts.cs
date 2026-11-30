@@ -26,18 +26,42 @@ public static class TextureLayouts
         TexFmt.R8 or TexFmt.A8 => 1, _ => 0
     };
 
-    /// <summary>Nombre de mips : champ + 1, sauf tile 1 avec champ 1 (une seule mip, mesuré). Cubes/volumes : non gérés ici.</summary>
-    public static int MipCount(TtpfTexture t) => t.TileMode == 1 && t.MipField == 1 ? 1 : t.MipField + 1;
+    /// <summary>Modes de tuilage des cubemaps (SW_4KB_S, stockés en « tile − 8 » copies de la chaîne).</summary>
+    public static bool IsCubeTile(int tileMode) => tileMode is >= 9 and <= 12;
 
-    /// <summary>Disposition d'une texture 2D (tile 0-3), ou null si le type, le mode ou le format n'est pas géré.</summary>
+    /// <summary>
+    /// Nombre de mips : champ + 1, sauf tile 1 avec champ 1 (une seule mip, mesuré). Cubes (tile 9-12) : champ + tile − 9, borné
+    /// entre 1 et la chaîne complète (mesuré par SixNG : un cube BC7 64×64 de champ 6 et 2 copies a 7 mips, jusqu'à 1×1).
+    /// </summary>
+    public static int MipCount(TtpfTexture t)
+    {
+        if (IsCubeTile(t.TileMode))
+        {
+            int full = 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)Math.Max(t.Width, t.Height));
+            return Math.Clamp(t.MipField + t.TileMode - 9, 1, Math.Max(1, full));
+        }
+        return t.TileMode == 1 && t.MipField == 1 ? 1 : t.MipField + 1;
+    }
+
+    /// <summary>
+    /// Disposition d'une texture 2D, d'un tableau 2D (tile 0-3) ou d'un cube (tile 9-12), ou null si le type, le mode ou le format
+    /// n'est pas géré. Les textures 3D (type 6) ne sont pas gérées.
+    /// </summary>
     public static Gfx10Layout? LayoutFor(TtpfTexture t, int mips)
     {
-        if (t.Kind is not (2 or 10) || t.TileMode > 3) return null;
+        bool cube = IsCubeTile(t.TileMode);
+        if (t.Kind is not (2 or 4 or 10)) return null;
+        if (t.Kind == 4 && !cube) return null;          // un cube sans tuilage de cube : incohérent, refusé
+        if (t.TileMode > 3 && !cube) return null;
         var f = FromDxgi(t.DxgiFormat);
         int bpe = BytesPerElement(f);
         if (bpe == 0) return null;
         int bd = BlockDim(f);
-        return Gfx10Layout.Create(t.TileMode == 0, (t.Width + bd - 1) / bd, (t.Height + bd - 1) / bd, mips, bpe);
+        var l = Gfx10Layout.Create(t.TileMode == 0, (t.Width + bd - 1) / bd, (t.Height + bd - 1) / bd, mips, bpe);
+        if (l == null) return null;
+        // base connue (table de blocs) : seule la copie pleine résolution compte, une copie suffit
+        if (cube) return l.WithCubeCopies(t.Slices, t.CubeBase.HasValue ? 1 : t.TileMode - 8, t.CubeBase);
+        return t.Slices > 1 ? l.WithSlices(t.Slices) : l;
     }
 
     /// <summary>
@@ -51,7 +75,7 @@ public static class TextureLayouts
         {
             int m = MipCount(t);
             var l = LayoutFor(t, m);
-            return t with { Mips = m, DataSize = l?.TotalFor(t.Slices) ?? 0 };
+            return t with { Mips = m, DataSize = l?.Total ?? 0 };
         }).ToList();
         var order = Enumerable.Range(0, res.Count).OrderBy(i => res[i].Virt).ToList();
         for (int k = 0; k + 1 < order.Count; k++)
@@ -62,7 +86,7 @@ public static class TextureLayouts
             var f = FromDxgi(t.DxgiFormat);
             if (f == TexFmt.Unknown) continue;
             int full = 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)Math.Max(t.Width, t.Height));
-            var fits = Enumerable.Range(1, full).Where(m => LayoutFor(t, m)?.TotalFor(t.Slices) == gap).ToList();
+            var fits = Enumerable.Range(1, full).Where(m => LayoutFor(t, m)?.Total == gap).ToList();
             if (fits.Count == 1) res[i] = t with { Mips = fits[0], DataSize = gap };
         }
         return res;

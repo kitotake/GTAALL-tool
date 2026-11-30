@@ -6,6 +6,10 @@
 - **texture2ddecoder** (Python, utilisé uniquement pour valider les décodeurs BC pendant le développement ; non distribué avec GTAALL-tool). Les tables de partition BC7 de `BcDecoder.cs` en ont été dérivées par sondage de blocs ; les autres tables suivent la spécification publique Direct3D.
 - **SixNG / gfx10.rs** (GPL-3.0) : description de la disposition Gfx10 (équations de bits, mip tail) réécrite en C# dans `Gfx10Layout.cs`.
 
+- **bcdec.h** (Sergii « iOrange » Kudlai, Unlicense / MIT) : algorithme et tables de décodage BC6H de `Bc6hDecoder.cs`. Transcription C# via le port Python de gta6-explorer (MIT) ; le port C# a été validé sur des blocs aléatoires contre ce port et contre Pillow (voir `docs/TEXTURES-NON-DECODABLES.md`).
+- **gta6-explorer / gfx10.py** (MIT) : valeurs de référence indépendantes des tests de disposition des tableaux et des cubes (`tests/GtaAll.Core.SmokeTests`).
+- **SixNG / gfx10.rs, ttpf.rs** (GPL-3.0) : description des dispositions de tableaux et de cubes (tile 9-12, copies, nombre de mips), réécrite en C# dans `Gfx10Layout.cs` et `TextureLayouts.cs` d'après la description du format, sans copie de code.
+
 # Bibliothèques distribuées avec l'application (paquets NuGet)
 
 - **NAudio 2.2.1** (naudio/NAudio, MIT) : sortie audio Windows (WaveOut). Utilisé uniquement par `GtaAll.App`.
