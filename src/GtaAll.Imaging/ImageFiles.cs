@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 
-namespace GtaAll.Textures.Decoding;
+namespace GtaAll.Imaging;
 
 /// <summary>Écriture de PNG (RGBA 8 bits) et de DDS (en-tête DX10) sans dépendance externe. Ne modifie jamais une source.</summary>
 public static class ImageFiles

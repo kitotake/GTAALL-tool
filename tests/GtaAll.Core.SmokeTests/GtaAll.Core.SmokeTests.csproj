@@ -9,6 +9,7 @@
     <ProjectReference Include="..\..\src\GtaAll.Core\GtaAll.Core.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Archives\GtaAll.Archives.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Textures\GtaAll.Textures.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.Imaging\GtaAll.Imaging.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Audio\GtaAll.Audio.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Video\GtaAll.Video.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.StructuredData\GtaAll.StructuredData.csproj" />

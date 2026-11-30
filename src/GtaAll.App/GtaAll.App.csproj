@@ -5,15 +5,19 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
     <RootNamespace>GtaAll.App</RootNamespace>
     <AssemblyName>GTAALL-tool</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\GtaAll.Core\GtaAll.Core.csproj" />
-    <ProjectReference Include="..\GtaAll.Archives\GtaAll.Archives.csproj" />
-    <ProjectReference Include="..\GtaAll.Textures\GtaAll.Textures.csproj" />
-    <ProjectReference Include="..\GtaAll.Audio\GtaAll.Audio.csproj" />
-    <ProjectReference Include="..\GtaAll.Video\GtaAll.Video.csproj" />
-    <ProjectReference Include="..\GtaAll.StructuredData\GtaAll.StructuredData.csproj" />
+    <ProjectReference Include="..\GtaAll.Imaging\GtaAll.Imaging.csproj" />
+    <ProjectReference Include="..\GtaAll.Images\GtaAll.Images.csproj" />
+    <ProjectReference Include="..\GtaAll.BuiltIn\GtaAll.BuiltIn.csproj" />
+    <ProjectReference Include="..\GtaAll.Presentation\GtaAll.Presentation.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Sortie audio Windows (WaveOut). Le décodage (WAV, Vorbis, Opus) est fait ailleurs, par le module Audio. -->
+    <PackageReference Include="NAudio" Version="2.2.1" />
   </ItemGroup>
 </Project>

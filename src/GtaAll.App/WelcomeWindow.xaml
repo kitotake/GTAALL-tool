@@ -28,19 +28,18 @@
         <!-- Étape 2 : ouvrir et indexer -->
         <StackPanel x:Name="Step2Panel" Visibility="Collapsed">
           <TextBlock TextWrapping="Wrap" Margin="0,0,0,12"
-                     Text="GTAALL-tool explore les fichiers de votre propre copie du jeu, en lecture seule. Vos fichiers sources ne sont jamais modifiés."/>
-          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="1.  Cliquez sur « Ouvrir un dossier source… » et choisissez le dossier de votre copie."/>
-          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="2.  Sélectionnez une archive RPF9 dans la liste de gauche : son en-tête s'affiche à droite."/>
-          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="3.  Cliquez sur « Indexer l'archive ». Une barre de progression apparaît ; l'opération peut être longue sur de grosses archives et peut être annulée."/>
-          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="4.  Recherchez par type ou par offset hexadécimal, sélectionnez une entrée puis cliquez sur « Exporter l'entrée »."/>
+                     Text="GTAALL-tool est une visionneuse de ressources : elle explore les fichiers de votre propre copie du jeu, en lecture seule. Vos fichiers sources ne sont jamais modifiés."/>
+          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="1.  Ouvrez un dossier (ou glissez-le dans la fenêtre). Les archives ZIP, RPF9 et les magasins de textures TTPF s'ouvrent comme des dossiers."/>
+          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="2.  Filtrez par type ou par nom (avec ou sans les sous-dossiers) et sélectionnez un fichier : image, son, texte ou contenu hexadécimal s'affiche à droite."/>
+          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="3.  Exportez un fichier, une sélection ou un dossier entier, tels quels ou convertis (DDS en PNG, OGG/Opus en WAV…)."/>
           <TextBlock Style="{StaticResource MutedText}" Margin="0,10,0,0"
-                     Text="Les noms de fichiers ne sont pas disponibles : la table des matières RPF9 est chiffrée et GTAALL-tool n'essaie pas de la déchiffrer."/>
+                     Text="Dans les archives RPF9, les noms de fichiers ne sont pas disponibles : la table des matières est chiffrée et GTAALL-tool n'essaie pas de la déchiffrer. Les entrées sont retrouvées d'après leurs données."/>
         </StackPanel>
 
         <!-- Étape 3 : cache et exports -->
         <StackPanel x:Name="Step3Panel" Visibility="Collapsed">
           <TextBlock TextWrapping="Wrap" Margin="0,0,0,12"
-                     Text="Les index (cache) et les fichiers exportés sont enregistrés dans un dossier de travail séparé de vos sources."/>
+                     Text="Les index d'archives (cache) et les fichiers exportés sont enregistrés dans un dossier de travail séparé de vos sources."/>
           <TextBox x:Name="WorkDirBox" IsReadOnly="True" Margin="0,0,0,8"/>
           <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
             <Button Content="Choisir un autre dossier…" Click="ChangeWorkDir_Click" Margin="0,3,6,3"/>

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("GTAALL-tool")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+402328f998c9cdcdbbee129d3a01f94af67ad3fb")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+736ae8e2c9294232fa10b3563f052e4f788b8faf")]
 [assembly: System.Reflection.AssemblyProductAttribute("GTAALL-tool")]
 [assembly: System.Reflection.AssemblyTitleAttribute("GTAALL-tool")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

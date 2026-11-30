@@ -1,13 +1,13 @@
-namespace GtaAll.Textures.Decoding;
+namespace GtaAll.Imaging;
 
 /// <summary>
-/// Décodeurs de blocs BC1, BC3, BC4, BC5 et BC7 vers RGBA8 (R, G, B, A), écrits d'après la spécification publique
+/// Décodeurs de blocs BC1, BC2, BC3, BC4, BC5 et BC7 vers RGBA8 (R, G, B, A), écrits d'après la spécification publique
 /// des formats Direct3D. Validés par comparaison avec un décodeur de référence indépendant (voir tests).
-/// BC6H et BC2 ne sont pas gérés.
+/// BC6H (HDR) n'est pas géré.
 /// </summary>
 public static class BcDecoder
 {
-    public enum Format { Bc1, Bc3, Bc4, Bc5, Bc7 }
+    public enum Format { Bc1, Bc3, Bc4, Bc5, Bc7, Bc2 }
 
     public static int BytesPerBlock(Format f) => f is Format.Bc1 or Format.Bc4 ? 8 : 16;
 
@@ -36,6 +36,11 @@ public static class BcDecoder
         switch (f)
         {
             case Format.Bc1: Bc1(b, rgba, false); break;
+            case Format.Bc2:
+                // alpha explicite : 4 bits par pixel (octet i/2, quartet bas pour les pixels pairs) ; couleur : bloc BC1 en mode 4 couleurs
+                Bc1(b.Slice(8, 8), rgba, true);
+                for (int i = 0; i < 16; i++) { int n = (b[i >> 1] >> ((i & 1) * 4)) & 0xF; rgba[i * 4 + 3] = (byte)(n * 17); }
+                break;
             case Format.Bc3: Bc1(b.Slice(8, 8), rgba, true); Bc4Channel(b[..8], rgba, 3); break;
             case Format.Bc4:
                 { Span<byte> v = stackalloc byte[16]; Bc4Values(b, v); for (int i = 0; i < 16; i++) { rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = v[i]; rgba[i * 4 + 3] = 255; } break; }

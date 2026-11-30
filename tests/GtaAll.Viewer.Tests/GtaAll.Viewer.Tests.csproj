@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\GtaAll.Core\GtaAll.Core.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.Imaging\GtaAll.Imaging.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.Images\GtaAll.Images.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.Archives\GtaAll.Archives.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.Textures\GtaAll.Textures.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.Audio\GtaAll.Audio.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.BuiltIn\GtaAll.BuiltIn.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.Presentation\GtaAll.Presentation.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="TestData\**\*" Exclude="TestData\make_fixtures.py" CopyToOutputDirectory="PreserveNewest" LinkBase="TestData" />
+  </ItemGroup>
+</Project>

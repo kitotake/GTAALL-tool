@@ -46,3 +46,7 @@ C:\Users\ahmed\Pictures\gtaa\GTAALL-tool\tests\GtaAll.Core.SmokeTests\obj\Debug\
 C:\Users\ahmed\Pictures\gtaa\GTAALL-tool\tests\GtaAll.Core.SmokeTests\obj\Debug\net8.0\GtaAll.Core.SmokeTests.pdb
 C:\Users\ahmed\Pictures\gtaa\GTAALL-tool\tests\GtaAll.Core.SmokeTests\obj\Debug\net8.0\GtaAll.Core.SmokeTests.genruntimeconfig.cache
 C:\Users\ahmed\Pictures\gtaa\GTAALL-tool\tests\GtaAll.Core.SmokeTests\obj\Debug\net8.0\ref\GtaAll.Core.SmokeTests.dll
+C:\Users\ahmed\Pictures\gtaa\GTAALL-tool\tests\GtaAll.Core.SmokeTests\bin\Debug\net8.0\Concentus.dll
+C:\Users\ahmed\Pictures\gtaa\GTAALL-tool\tests\GtaAll.Core.SmokeTests\bin\Debug\net8.0\NVorbis.dll
+C:\Users\ahmed\Pictures\gtaa\GTAALL-tool\tests\GtaAll.Core.SmokeTests\bin\Debug\net8.0\GtaAll.Imaging.dll
+C:\Users\ahmed\Pictures\gtaa\GTAALL-tool\tests\GtaAll.Core.SmokeTests\bin\Debug\net8.0\GtaAll.Imaging.pdb

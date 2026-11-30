@@ -11,12 +11,29 @@
           "GtaAll.Archives": "1.0.0",
           "GtaAll.Audio": "1.0.0",
           "GtaAll.Core": "1.0.0",
+          "GtaAll.Imaging": "1.0.0",
           "GtaAll.StructuredData": "1.0.0",
           "GtaAll.Textures": "1.0.0",
           "GtaAll.Video": "1.0.0"
         },
         "runtime": {
           "GtaAll.Core.SmokeTests.dll": {}
+        }
+      },
+      "Concentus/2.2.2": {
+        "runtime": {
+          "lib/net8.0/Concentus.dll": {
+            "assemblyVersion": "2.2.2.0",
+            "fileVersion": "2.2.2.0"
+          }
+        }
+      },
+      "NVorbis/0.10.5": {
+        "runtime": {
+          "lib/netstandard2.0/NVorbis.dll": {
+            "assemblyVersion": "0.10.5.0",
+            "fileVersion": "0.10.5.0"
+          }
         }
       },
       "GtaAll.Archives/1.0.0": {
@@ -32,7 +49,9 @@
       },
       "GtaAll.Audio/1.0.0": {
         "dependencies": {
-          "GtaAll.Core": "1.0.0"
+          "Concentus": "2.2.2",
+          "GtaAll.Core": "1.0.0",
+          "NVorbis": "0.10.5"
         },
         "runtime": {
           "GtaAll.Audio.dll": {
@@ -44,6 +63,17 @@
       "GtaAll.Core/1.0.0": {
         "runtime": {
           "GtaAll.Core.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "GtaAll.Imaging/1.0.0": {
+        "dependencies": {
+          "GtaAll.Core": "1.0.0"
+        },
+        "runtime": {
+          "GtaAll.Imaging.dll": {
             "assemblyVersion": "1.0.0.0",
             "fileVersion": "1.0.0.0"
           }
@@ -62,7 +92,8 @@
       },
       "GtaAll.Textures/1.0.0": {
         "dependencies": {
-          "GtaAll.Core": "1.0.0"
+          "GtaAll.Core": "1.0.0",
+          "GtaAll.Imaging": "1.0.0"
         },
         "runtime": {
           "GtaAll.Textures.dll": {
@@ -90,6 +121,20 @@
       "serviceable": false,
       "sha512": ""
     },
+    "Concentus/2.2.2": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-2B9YmHPKO+k7YpAAnqmiXwiMJnfjfj1C868RszOll2iZWLnGTAiC1q21L/d7CvTan7T+hyqU8dR0Dcy3cpjVfQ==",
+      "path": "concentus/2.2.2",
+      "hashPath": "concentus.2.2.2.nupkg.sha512"
+    },
+    "NVorbis/0.10.5": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-o+IptCG4Avze39HrGeztC+xIp6fOOwGVAwkoa1J++4Ji1WmZ+KIKlFl5wsgxsXqBkmdpfs/vFSUproiLKYa2bw==",
+      "path": "nvorbis/0.10.5",
+      "hashPath": "nvorbis.0.10.5.nupkg.sha512"
+    },
     "GtaAll.Archives/1.0.0": {
       "type": "project",
       "serviceable": false,
@@ -101,6 +146,11 @@
       "sha512": ""
     },
     "GtaAll.Core/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "GtaAll.Imaging/1.0.0": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

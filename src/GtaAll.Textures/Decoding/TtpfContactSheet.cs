@@ -1,3 +1,4 @@
+using GtaAll.Imaging;
 using System.Text;
 using GtaAll.Core.Formats;
 using GtaAll.Core.IO;

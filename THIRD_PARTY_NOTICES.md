@@ -5,3 +5,15 @@
 - **GTA6-Asset-Info** (GPL-3.0) : notes RPF9 citées dans le README ; origine du dépôt non vérifiée (voir docs/SOUS-PROJETS.md).
 - **texture2ddecoder** (Python, utilisé uniquement pour valider les décodeurs BC pendant le développement ; non distribué avec GTAALL-tool). Les tables de partition BC7 de `BcDecoder.cs` en ont été dérivées par sondage de blocs ; les autres tables suivent la spécification publique Direct3D.
 - **SixNG / gfx10.rs** (GPL-3.0) : description de la disposition Gfx10 (équations de bits, mip tail) réécrite en C# dans `Gfx10Layout.cs`.
+
+# Bibliothèques distribuées avec l'application (paquets NuGet)
+
+- **NAudio 2.2.1** (naudio/NAudio, MIT) : sortie audio Windows (WaveOut). Utilisé uniquement par `GtaAll.App`.
+- **NVorbis 0.10.5** (NVorbis/NVorbis, MIT) : décodage Ogg Vorbis, C# managé. Utilisé par `GtaAll.Audio`.
+- **Concentus 2.2.2** (lostromb/concentus, BSD-3-Clause ; port C# de libopus, BSD-3-Clause) : décodage Opus, C# managé. Utilisé par `GtaAll.Audio`. Le séparateur de pages Ogg est écrit dans ce dépôt (`OggDemux.cs`).
+- **Icônes Material Design** (Google, Apache-2.0) : tracés vectoriels de `Themes/Viewer.xaml` (dossier, fichier, image, son, lecture, etc.).
+
+# Outils de développement (non distribués)
+
+- **Pillow** (HPND), **libsndfile** via **soundfile** (LGPL-2.1+), **numpy** (BSD) : uniquement pour générer les fichiers de référence des tests (`tests/GtaAll.Viewer.Tests/TestData/make_fixtures.py`). Les fichiers produits sont de petits échantillons synthétiques.
+

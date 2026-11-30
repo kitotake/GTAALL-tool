@@ -1,0 +1,273 @@
+{
+ "images": {
+  "png_gray1.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "ab2f71ab043e6fc1411133579e2501a871a1099e"
+  },
+  "png_gray2.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "7c288917a7978662a6a08e68d4ef987c2d5fd3ee"
+  },
+  "png_gray4.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "6e772ec8759669a73d1529ad57e3ab1fadd1cf00"
+  },
+  "png_gray8.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "b52c88e1d1e1bdb777209065b233e627b7887da0"
+  },
+  "png_gray16.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "eb74c0f1b3df38e70425f50194a685fa46577fd3"
+  },
+  "png_rgb8.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "70364cf3c2caa00aad301244b1301da6bd3d2baf"
+  },
+  "png_rgb16.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "3f678e42298847b07fc54043746cee69da88b34d"
+  },
+  "png_graya8.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "42e5df17167067228e9887537b74452b32d88cdc"
+  },
+  "png_graya16.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "b755e1d62ef08e9accfe8869013ef96903a7607b"
+  },
+  "png_rgba8.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "5b35d8feeb47b398f451d7aea7121ec03ca2f73c"
+  },
+  "png_rgba16.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "c19edcfbc150947588e7d5a1f9c8ae4637d38a24"
+  },
+  "png_pal1.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "95839adebbcd9d9dc5d5c88422697b3337887074"
+  },
+  "png_pal2.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "4a4edb07d5d79f0c8a5646f73ef03eb609ab554a"
+  },
+  "png_pal4.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "b51a523528c1bf8440c207946d0ad7d7a45233dc"
+  },
+  "png_pal8.png": {
+   "w": 13,
+   "h": 9,
+   "sha1": "82b49a1f66789b66b9f45c393755b2d6addc2041"
+  },
+  "png_rgb8_adam7.png": {
+   "w": 19,
+   "h": 11,
+   "sha1": "b831d498e010812df9ca2d3e43a2c05f17ca3556"
+  },
+  "png_rgba8_adam7.png": {
+   "w": 19,
+   "h": 11,
+   "sha1": "9deacca0f85e114f29975f7b98ac90e93a8b938b"
+  },
+  "png_pal4_adam7.png": {
+   "w": 19,
+   "h": 11,
+   "sha1": "ac421059624d0c1d953bc568ea1d5f01a6c08d62"
+  },
+  "png_gray2_adam7.png": {
+   "w": 19,
+   "h": 11,
+   "sha1": "16b496f4891855f99dbba95399af2519f16d5022"
+  },
+  "png_gray8_key.png": {
+   "w": 8,
+   "h": 6,
+   "sha1": "0e6fbfd8e4fce2fc0bee666e51aa8f5689af6e7c"
+  },
+  "png_rgb8_key.png": {
+   "w": 8,
+   "h": 6,
+   "sha1": "780c54bc480cd1a0fc1da17005af219903014ba5"
+  },
+  "bmp_rgb24.bmp": {
+   "w": 21,
+   "h": 13,
+   "sha1": "6bf9e1c6582661ef3eaa4e6f5535b78a7c63b9e9"
+  },
+  "bmp_pal8.bmp": {
+   "w": 21,
+   "h": 13,
+   "sha1": "c366e5536198081a86249afd6044948209a08fe7"
+  },
+  "bmp_1bit.bmp": {
+   "w": 21,
+   "h": 13,
+   "sha1": "57e3a4810655d3b40eabb5978906d090c9f1c764"
+  },
+  "bmp_rgba32.bmp": {
+   "w": 21,
+   "h": 13,
+   "sha1": "6bf9e1c6582661ef3eaa4e6f5535b78a7c63b9e9"
+  },
+  "tga_rgb24.tga": {
+   "w": 21,
+   "h": 13,
+   "sha1": "6bf9e1c6582661ef3eaa4e6f5535b78a7c63b9e9"
+  },
+  "tga_rgba32.tga": {
+   "w": 21,
+   "h": 13,
+   "sha1": "d62d80573a0b1419ac83680525695db67a672e5c"
+  },
+  "tga_rle.tga": {
+   "w": 21,
+   "h": 13,
+   "sha1": "6bf9e1c6582661ef3eaa4e6f5535b78a7c63b9e9"
+  },
+  "tga_gray.tga": {
+   "w": 21,
+   "h": 13,
+   "sha1": "356fde18782b2149b9c347a0c817cd178e0a8fce"
+  },
+  "tga_pal.tga": {
+   "w": 21,
+   "h": 13,
+   "sha1": "54b89089ccfcdc6d4f25c2da7c085e48a0d02153"
+  },
+  "dds_dxt1.dds": {
+   "w": 32,
+   "h": 20,
+   "sha1": "e0a06fdfecd110eaf22ffc33a53e7e67d4d3f73b"
+  },
+  "dds_dxt3.dds": {
+   "w": 32,
+   "h": 20,
+   "sha1": "8c44ff29e4fe13eea610ee2e221e52ac20a41e57"
+  },
+  "dds_dxt5.dds": {
+   "w": 32,
+   "h": 20,
+   "sha1": "1eb82cb930037e96ec6764697e7a35d019f1e659"
+  },
+  "dds_dxt5_30x18.dds": {
+   "w": 30,
+   "h": 18,
+   "sha1": "b9a5a504d093bfc015ad6e8daa7731d2be36563e"
+  },
+  "dds_argb8.dds": {
+   "w": 9,
+   "h": 5,
+   "sha1": "778d8655d068de6f1ddd6842fe23b64b22b47f17"
+  },
+  "dds_rgba8_dx10.dds": {
+   "w": 9,
+   "h": 5,
+   "sha1": "778d8655d068de6f1ddd6842fe23b64b22b47f17"
+  },
+  "dds_bgra8_dx10.dds": {
+   "w": 9,
+   "h": 5,
+   "sha1": "778d8655d068de6f1ddd6842fe23b64b22b47f17"
+  },
+  "dds_r5g6b5.dds": {
+   "w": 9,
+   "h": 5,
+   "sha1": "b9d56d03bc13b7d21eeda26f59913cfc43d416eb"
+  },
+  "dds_l8.dds": {
+   "w": 9,
+   "h": 5,
+   "sha1": "36b58312aa1324dd6495676dbed6926b1e4d3069"
+  }
+ },
+ "audio": {
+  "wav_pcm16_mono.wav": {
+   "sr": 44100,
+   "ch": 1,
+   "frames": 4410,
+   "ref": "wav_pcm16_mono.wav.ref.pcm"
+  },
+  "wav_pcm16_stereo.wav": {
+   "sr": 22050,
+   "ch": 2,
+   "frames": 4410,
+   "ref": "wav_pcm16_stereo.wav.ref.pcm"
+  },
+  "wav_pcm24.wav": {
+   "sr": 44100,
+   "ch": 1,
+   "frames": 2205,
+   "ref": "wav_pcm24.wav.ref.pcm"
+  },
+  "wav_pcm32.wav": {
+   "sr": 44100,
+   "ch": 1,
+   "frames": 2205,
+   "ref": "wav_pcm32.wav.ref.pcm"
+  },
+  "wav_float32.wav": {
+   "sr": 44100,
+   "ch": 2,
+   "frames": 2205,
+   "ref": "wav_float32.wav.ref.pcm"
+  },
+  "wav_u8.wav": {
+   "sr": 8000,
+   "ch": 1,
+   "frames": 2205,
+   "ref": "wav_u8.wav.ref.pcm"
+  },
+  "wav_alaw.wav": {
+   "sr": 8000,
+   "ch": 1,
+   "frames": 2205,
+   "ref": "wav_alaw.wav.ref.pcm"
+  },
+  "wav_ulaw.wav": {
+   "sr": 8000,
+   "ch": 1,
+   "frames": 2205,
+   "ref": "wav_ulaw.wav.ref.pcm"
+  },
+  "ogg_vorbis_stereo.ogg": {
+   "sr": 44100,
+   "ch": 2,
+   "frames": 11025,
+   "ref": "ogg_vorbis_stereo.ogg.ref.pcm"
+  },
+  "ogg_vorbis_mono.ogg": {
+   "sr": 22050,
+   "ch": 1,
+   "frames": 5512,
+   "ref": "ogg_vorbis_mono.ogg.ref.pcm"
+  },
+  "opus_stereo.opus": {
+   "sr": 48000,
+   "ch": 2,
+   "frames": 24000,
+   "ref": "opus_stereo.opus.ref.pcm"
+  },
+  "opus_mono.opus": {
+   "sr": 48000,
+   "ch": 1,
+   "frames": 12000,
+   "ref": "opus_mono.opus.ref.pcm"
+  }
+ }
+}

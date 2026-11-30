@@ -33,6 +33,11 @@ public partial class SettingsWindow : Window
         _workDir = settings.WorkDirectory;
         _work = settings.Appearance.Clone();
         _modules = ModuleUi.Build(ModulesHost, settings);
+        AutoPlayBox.IsChecked = settings.AutoPlayAudio;
+        var budgets = new[] { 64, 128, 256, 512, 1024, 2048 }.Select(b => new BudgetChoice(b, b + " Mo")).ToList();
+        CacheBudgetBox.ItemsSource = budgets;
+        CacheBudgetBox.DisplayMemberPath = nameof(BudgetChoice.Label);
+        CacheBudgetBox.SelectedItem = budgets.OrderBy(b => Math.Abs(b.Mb - settings.CacheBudgetMb)).First();
         ThemeManager.Attach(this);
         BuildAccentSwatches();
         RefreshWorkDir();
@@ -216,6 +221,8 @@ public partial class SettingsWindow : Window
             {
                 cfg.EnabledModules = ModuleUi.Read(_modules);
                 cfg.WorkDirectory = _workDir;
+                cfg.AutoPlayAudio = AutoPlayBox.IsChecked == true;
+                if (CacheBudgetBox.SelectedItem is BudgetChoice bc) cfg.CacheBudgetMb = bc.Mb;
                 cfg.CommitAppearance(_work);
             });
             _saved = true;
@@ -228,3 +235,6 @@ public partial class SettingsWindow : Window
         }
     }
 }
+
+/// <summary>Une valeur proposée pour le budget du cache d'aperçus.</summary>
+internal sealed record BudgetChoice(int Mb, string Label);

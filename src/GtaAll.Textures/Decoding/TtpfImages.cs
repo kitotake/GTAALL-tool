@@ -1,3 +1,4 @@
+using GtaAll.Imaging;
 using System.IO.Compression;
 using GtaAll.Core.Formats;
 
@@ -83,21 +84,31 @@ public static class TtpfImages
     /// <summary>Décode la mip 0 (2D, une tranche). Retourne null et un message si la texture n'est pas prise en charge.</summary>
     public static DecodedTexture? DecodeMip0(Stream fs, TtpfStore st, TtpfTexture t, out string? problem, TtpfChunkCache? cache = null) => DecodeMip(fs, st, t, 0, out problem, cache);
 
-    /// <summary>Décode la mip <paramref name="mip"/> (0 = pleine résolution).</summary>
-    public static DecodedTexture? DecodeMip(Stream fs, TtpfStore st, TtpfTexture t, int mip, out string? problem, TtpfChunkCache? cache = null)
+    /// <summary>
+    /// Lit la mip <paramref name="mip"/> et la désentrelace (Gfx10) : éléments bruts, dans le format d'origine (blocs BC ou pixels),
+    /// prêts à être écrits dans un DDS. Retourne null et un message si la texture n'est pas prise en charge.
+    /// </summary>
+    public static byte[]? ReadMipElements(Stream fs, TtpfStore st, TtpfTexture t, int mip, out string? problem, TtpfChunkCache? cache = null)
     {
         problem = null;
         if (mip < 0 || mip >= t.Mips) { problem = "mip inexistante"; return null; }
         if (t.Kind != 2 || t.Slices != 1) { problem = $"type {t.KindName} / {t.Slices} tranche(s) : non géré"; return null; }
-        var fmt = TextureLayouts.FromDxgi(t.DxgiFormat);
         var layout = TextureLayouts.LayoutFor(t, t.Mips);
         if (layout == null) { problem = $"tuilage {t.TileMode} ou format {t.FormatName} non géré"; return null; }
         var (a, b) = layout.MipSpan(mip);
         if (t.Virt + b > st.VirtualSizeField + (1L << 32) * 8) { problem = "adresse hors de l'espace virtuel"; return null; }
         var data = ReadVirtual(fs, st, t.Virt + a, b - a, out long missing, cache);
         if (missing > 0) { problem = $"{missing:N0} octets en blocs BCPack (non décodés)"; return null; }
+        return layout.Untile(data, a, mip);
+    }
+
+    /// <summary>Décode la mip <paramref name="mip"/> (0 = pleine résolution).</summary>
+    public static DecodedTexture? DecodeMip(Stream fs, TtpfStore st, TtpfTexture t, int mip, out string? problem, TtpfChunkCache? cache = null)
+    {
+        var el = ReadMipElements(fs, st, t, mip, out problem, cache);
+        if (el == null) return null;
+        var fmt = TextureLayouts.FromDxgi(t.DxgiFormat);
         int mw = Math.Max(1, t.Width >> mip), mh = Math.Max(1, t.Height >> mip);
-        var el = layout.Untile(data, a, mip);
         byte[] rgba;
         switch (fmt)
         {

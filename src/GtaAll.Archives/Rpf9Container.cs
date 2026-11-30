@@ -1,0 +1,97 @@
+using GtaAll.Core.Formats;
+using GtaAll.Core.Resources;
+using GtaAll.Core.Settings;
+
+namespace GtaAll.Archives;
+
+/// <summary>
+/// Archive RPF9 vue comme un dossier plat. La table des matières est chiffrée et n'est pas déchiffrée : les entrées sont retrouvées
+/// par repérage des flux zlib (voir <see cref="Rpf9Indexer"/>), donc sans nom d'origine. Elles sont nommées « archive_offset.extension ».
+/// </summary>
+public sealed class Rpf9Container : IResourceContainer
+{
+    private readonly string _path;
+    private readonly List<ResourceItem> _items = new();
+
+    public Rpf9Container(string path, Rpf9Index index)
+    {
+        _path = Path.GetFullPath(path);
+        Id = $"rpf9:{_path}|{index.ArchiveLength}|{index.LastWriteTicks}";
+        var stem = Path.GetFileNameWithoutExtension(_path);
+        foreach (var e in index.Entries)
+        {
+            var name = $"{stem}_{e.Id}.{EntryClassifier.Extension(e.Kind)}";
+            var (cat, label) = e.Kind switch
+            {
+                EntryKind.Dds => (ResourceCategory.Image, "DDS"),
+                EntryKind.Png => (ResourceCategory.Image, "PNG"),
+                EntryKind.Xml => (ResourceCategory.Text, "XML"),
+                EntryKind.Text => (ResourceCategory.Text, "Texte"),
+                EntryKind.Pso => (ResourceCategory.Data, "PSO"),
+                EntryKind.Rbf => (ResourceCategory.Data, "RBF"),
+                EntryKind.Resource => (ResourceCategory.Data, "Ressource RAGE"),
+                EntryKind.RageObj => (ResourceCategory.Data, "Objet RAGE"),
+                _ => (ResourceCategory.Other, "Binaire")
+            };
+            _items.Add(new ResourceItem(name, name, false)
+            {
+                Size = e.InflatedSize, PackedSize = e.CompressedSize,
+                Detail = e.StreamCount > 1 ? $"{e.StreamCount} flux · offset 0x{e.Offset:X}" : $"offset 0x{e.Offset:X}",
+                Tag = e, Category = cat, TypeLabel = label, IsClassified = true
+            });
+        }
+        Notice = _items.Count == 0
+            ? "Aucune entrée trouvée : l'archive est peut-être entièrement chiffrée (la table des matières n'est pas déchiffrée)."
+            : $"{_items.Count:N0} entrée(s) retrouvées par repérage des flux zlib. Noms d'origine indisponibles (table des matières chiffrée)."
+              + (index.Warnings.Count > 0 ? " " + string.Join(" ", index.Warnings) : "");
+    }
+
+    public string Id { get; }
+    public string DisplayName => Path.GetFileName(_path);
+    public string? SourceDirectory => Path.GetDirectoryName(_path);
+    public string? Notice { get; }
+
+    public IReadOnlyList<ResourceItem> GetChildren(string folderPath) => folderPath.Length == 0 ? _items : Array.Empty<ResourceItem>();
+    public IEnumerable<ResourceItem> EnumerateFiles(string folderPath, CancellationToken ct = default) => folderPath.Length == 0 ? _items : Array.Empty<ResourceItem>();
+
+    public Stream OpenRead(ResourceItem item)
+    {
+        if (item.Tag is not Rpf9Entry e) throw new InvalidOperationException("Élément inconnu de cette archive.");
+        if (e.InflatedSize > int.MaxValue) throw new NotSupportedException("Entrée trop volumineuse.");
+        var ms = new MemoryStream((int)Math.Max(0, e.InflatedSize));
+        Rpf9Exporter.CopyEntryTo(_path, e, ms, default);
+        ms.Position = 0;
+        return ms;
+    }
+
+    public void Dispose() { }
+}
+
+public sealed class Rpf9ContainerProvider : IContainerProvider
+{
+    public ModuleId Module => ModuleId.Rpf9;
+    public bool CanOpen(ResourceItem item) => item.Extension == ".rpf";
+
+    public IResourceContainer Open(IResourceContainer parent, ResourceItem item, ContainerOpenContext ctx)
+    {
+        var path = ctx.GetPhysicalPath(parent, item);
+        var head = new byte[4];
+        using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            if (s.Read(head, 0, 4) < 4 || !Rpf9Header.HasMagic(head))
+                throw new InvalidDataException("Ce RPF n'est pas au format RPF9 : seules les archives RPF9 sont prises en charge.");
+
+        var fi = new FileInfo(path);
+        var idx = IndexCache.TryLoad(ctx.CacheDirectory, path);
+        if (idx == null || idx.ArchiveLength != fi.Length || idx.LastWriteTicks != fi.LastWriteTimeUtc.Ticks)
+        {
+            var progress = ctx.Progress == null ? null : new Progress<IndexProgress>(p =>
+                ctx.Progress.Report(new OperationProgress(p.Length > 0 ? (double)p.Position / p.Length : null, $"Indexation de {item.Name} : {p.Entries:N0} entrée(s)…")));
+            idx = Rpf9Indexer.Build(path, progress, ctx.Ct);
+            try { IndexCache.Save(ctx.CacheDirectory, idx); }
+            catch (IOException ex) { Core.Logging.Log.Warn("cache", "écriture de l'index impossible", ex); }
+            catch (UnauthorizedAccessException ex) { Core.Logging.Log.Warn("cache", "écriture de l'index impossible", ex); }
+        }
+        else ctx.Progress?.Report(new OperationProgress(1, "Index chargé depuis le cache."));
+        return new Rpf9Container(path, idx);
+    }
+}

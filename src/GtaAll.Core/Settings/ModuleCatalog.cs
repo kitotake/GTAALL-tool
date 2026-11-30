@@ -6,7 +6,7 @@ namespace GtaAll.Core.Settings;
 /// Identifiants de modules. Les valeurs sont enregistrées EN NOMBRE dans settings.json : n'ajouter qu'à la fin,
 /// ne jamais réordonner ni renuméroter, sinon les anciens fichiers activeraient un autre module.
 /// </summary>
-public enum ModuleId { Rpf9, Ttpf, Audio, Video, Models, Structured }
+public enum ModuleId { Rpf9, Ttpf, Audio, Video, Models, Structured, Images, Zip }
 
 /// <summary>Un module fonctionnel. <see cref="Implemented"/> ne passe à true que lorsque le code existe réellement.</summary>
 public sealed record ModuleInfo(ModuleId Id, string Name, string Description, bool Implemented);
@@ -16,13 +16,15 @@ public static class ModuleCatalog
     public static readonly IReadOnlyList<ModuleInfo> All = new[]
     {
         new ModuleInfo(ModuleId.Rpf9, "Archives RPF9",
-            "Inspection de l'en-tête, indexation par flux zlib, recherche, export brut.", true),
+            "Ouverture comme un dossier : indexation par flux zlib (mise en cache), aperçu, export brut.", true),
         new ModuleInfo(ModuleId.Ttpf, "Textures TTPF",
-            "Lecture de l'index des magasins TTPF/RDS5 (blocs, textures, formats). Pas de décodage ni de prévisualisation.", true),
-        new ModuleInfo(ModuleId.Audio, "Audio", "Inspection des en-têtes audio (AWC, WAV, Ogg). Pas de lecture.", true),
+            "Magasins TTPF/RDS5 ouverts comme un dossier de textures : aperçu et export DDS/PNG (BC1, BC3, BC4, BC5, BC7, RGBA8…).", true),
+        new ModuleInfo(ModuleId.Audio, "Audio", "Lecture et export WAV de WAV, OGG (Vorbis) et Opus. AWC reconnu par signature seulement.", true),
         new ModuleInfo(ModuleId.Video, "Vidéo", "Inspection des en-têtes vidéo Bink (BIK/KB2). Pas de lecture.", true),
         new ModuleInfo(ModuleId.Models, "Modèles", "Prévisualisation et export des modèles 3D.", false),
-        new ModuleInfo(ModuleId.Structured, "Données structurées", "Analyse XML ; PSO et RBF reconnus par signature (export brut).", true),
+        new ModuleInfo(ModuleId.Structured, "Texte et données", "Texte, XML (mis en forme), JSON ; PSO et RBF reconnus par signature (vue hexadécimale, export brut).", true),
+        new ModuleInfo(ModuleId.Images, "Images", "PNG, DDS (BC1-BC7 et formats non compressés), BMP, TGA : aperçu, canaux, conversion PNG/BMP/TGA.", true),
+        new ModuleInfo(ModuleId.Zip, "Archives ZIP", "Ouverture des fichiers ZIP comme des dossiers, aperçu et export des entrées.", true),
     };
 
     public static ModuleInfo Get(ModuleId id) => All.First(m => m.Id == id);
@@ -31,7 +33,9 @@ public static class ModuleCatalog
     public static ModuleId? ForSourceType(SourceType t) => t switch
     {
         SourceType.Rpf9 or SourceType.RpfOther => ModuleId.Rpf9,
-        SourceType.Ttpf or SourceType.Texture => ModuleId.Ttpf,
+        SourceType.Ttpf => ModuleId.Ttpf,
+        SourceType.Texture or SourceType.Image => ModuleId.Images,
+        SourceType.Zip => ModuleId.Zip,
         SourceType.Audio => ModuleId.Audio,
         SourceType.Video => ModuleId.Video,
         SourceType.Structured => ModuleId.Structured,

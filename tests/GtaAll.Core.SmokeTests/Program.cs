@@ -1,3 +1,4 @@
+using GtaAll.Imaging;
 using System.IO.Compression;
 using System.Text;
 using GtaAll.Core.Formats;
@@ -87,7 +88,7 @@ Check(back.FirstRunCompleted && back.EnabledModules.SequenceEqual(new[] { Module
 Check(!back.IsEnabled(ModuleId.Models), "un module non implémenté n'est jamais activé");
 File.WriteAllText(setPath, "{ corrompu");
 Check(!store.Load().FirstRunCompleted, "fichier corrompu : valeurs par défaut");
-Check(ModuleCatalog.All.Count == 6 && ModuleCatalog.All.Count(m => m.Implemented) == 5, "catalogue : 6 modules, 5 implémentés (RPF9, TTPF, Audio, Vidéo, Structurées)");
+Check(ModuleCatalog.All.Count == 8 && ModuleCatalog.All.Count(m => m.Implemented) == 7 && !ModuleCatalog.Get(ModuleId.Models).Implemented, "catalogue : 8 modules, 7 implémentés (RPF9, TTPF, Audio, Vidéo, Texte/données, Images, ZIP), Modèles à venir");
 Check(ModuleCatalog.ForSourceType(SourceType.Rpf9) == ModuleId.Rpf9 && ModuleCatalog.ForSourceType(SourceType.Unknown) == null, "type de source -> module");
 var inside = new AppSettings { WorkDirectory = Path.Combine(src, "cache") };
 Check(inside.WorkDirIsInside(src) && !back.WorkDirIsInside(src), "détection d'un dossier de travail dans les sources");
@@ -148,6 +149,18 @@ var oldPath = Path.Combine(tmp, "old", "settings.json"); Directory.CreateDirecto
 File.WriteAllText(oldPath, "{\"Version\":1,\"FirstRunCompleted\":true,\"EnabledModules\":[0],\"WorkDirectory\":\"C:\\\\w\"}");
 var oldS = new SettingsStore(oldPath).Load();
 Check(oldS.FirstRunCompleted && oldS.Appearance.ThemeKey == "charcoal-teal" && oldS.Appearance.StyleKey == "standard", "ancien settings.json : préférences conservées, apparence par défaut");
+Check(oldS.Version == AppSettings.CurrentVersion && oldS.IsEnabled(ModuleId.Rpf9) && oldS.IsEnabled(ModuleId.Images) && oldS.IsEnabled(ModuleId.Zip) && oldS.IsEnabled(ModuleId.Audio),
+      "migration v1 -> v3 : modules de la visionneuse activés, RPF9 conservé");
+{
+    var rs = new AppSettings(); for (int i = 0; i < 14; i++) rs.RememberPath("C:\\x\\" + i); rs.RememberPath("c:\\X\\3");
+    Check(rs.RecentPaths.Count == AppSettings.MaxRecent && rs.RecentPaths[0] == "c:\\X\\3" && rs.RecentPaths.Count(p => p.Equals("C:\\x\\3", StringComparison.OrdinalIgnoreCase)) == 1, "récents : 10 au plus, sans doublon (casse ignorée), le plus récent en tête");
+    var badRecent = new AppSettings { RecentPaths = new() { "", "a", "A", " " }, CacheBudgetMb = 0 }; badRecent.Normalize();
+    Check(badRecent.RecentPaths.Count == 1 && badRecent.CacheBudgetMb == 256, "réglages : récents nettoyés, budget de cache par défaut si absent");
+    var bigCache = new AppSettings { CacheBudgetMb = 999999 }; bigCache.Normalize();
+    Check(bigCache.CacheBudgetMb == 4096 && bigCache.CacheBudgetBytes == 4096L << 20, "réglages : budget de cache borné");
+}
+File.WriteAllText(oldPath, "{\"Version\":3,\"FirstRunCompleted\":true,\"EnabledModules\":[0]}");
+Check(new SettingsStore(oldPath).Load().EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9 }), "v3 : choix de l'utilisateur respectés, pas de réactivation");
 File.WriteAllText(oldPath, "{\"FirstRunCompleted\":true,\"Appearance\":{\"ThemeKey\":\"white\",\"StyleKey\":\"style-supprime\",\"AccentHex\":\"#4C8DF6\"}}");
 var oldS2 = new SettingsStore(oldPath).Load();
 Check(oldS2.Appearance.ThemeKey == "white" && oldS2.Appearance.StyleKey == "standard" && oldS2.Appearance.AccentHex == "#4C8DF6" && oldS2.StartupNotices.Count == 1, "style inconnu dans le fichier : repli Standard + message, thème et accent conservés");
@@ -161,7 +174,7 @@ catch (Exception) { modulesRobust = false; }
 Check(modulesRobust, "settings.json avec modules inconnus/doublons : chargé sans erreur, préférences conservées");
 File.WriteAllText(oldPath, "{\"FirstRunCompleted\":true,\"EnabledModules\":null}");
 bool nullRobust;
-try { var nullMods = new SettingsStore(oldPath).Load(); nullRobust = nullMods.FirstRunCompleted && nullMods.EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9 }); }
+try { var nullMods = new SettingsStore(oldPath).Load(); nullRobust = nullMods.FirstRunCompleted && nullMods.EnabledModules.SequenceEqual(AppSettings.DefaultModules()); }
 catch (Exception) { nullRobust = false; }
 Check(nullRobust, "settings.json avec liste de modules null : valeur par défaut, sans erreur");
 File.WriteAllText(oldPath, "{\"FirstRunCompleted\":true,\"EnabledModules\":[]}");
@@ -191,7 +204,7 @@ bool threw = false;
 try { failStore.ApplyAndSave(live, cfg => { cfg.WorkDirectory = "C:\\apres"; cfg.EnabledModules = new(); cfg.CommitAppearance(new AppearanceSettings { ThemeKey = "white" }); }); }
 catch (IOException) { threw = true; }
 catch (UnauthorizedAccessException) { threw = true; }
-Check(threw && live.WorkDirectory == "C:\\avant" && live.EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9 })
+Check(threw && live.WorkDirectory == "C:\\avant" && live.EnabledModules.SequenceEqual(AppSettings.DefaultModules())
       && live.Appearance.ThemeKey == "charcoal-teal" && live.PreviousAppearance == null,
       "ApplyAndSave : écriture impossible -> réglages en mémoire rétablis, erreur propagée");
 

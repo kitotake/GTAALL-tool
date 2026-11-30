@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("GtaAll.Core.SmokeTests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+079d646128ae54194ccceb027c9eccb5cb0a1e9d")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+736ae8e2c9294232fa10b3563f052e4f788b8faf")]
 [assembly: System.Reflection.AssemblyProductAttribute("GtaAll.Core.SmokeTests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("GtaAll.Core.SmokeTests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

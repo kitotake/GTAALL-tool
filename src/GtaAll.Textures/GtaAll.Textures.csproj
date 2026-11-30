@@ -6,5 +6,8 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>GtaAll.Textures</RootNamespace>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="..\GtaAll.Core\GtaAll.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\GtaAll.Core\GtaAll.Core.csproj" />
+    <ProjectReference Include="..\GtaAll.Imaging\GtaAll.Imaging.csproj" />
+  </ItemGroup>
 </Project>

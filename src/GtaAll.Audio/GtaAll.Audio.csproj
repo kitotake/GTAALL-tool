@@ -6,5 +6,12 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>GtaAll.Audio</RootNamespace>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="..\GtaAll.Core\GtaAll.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\GtaAll.Core\GtaAll.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Décodeurs managés (aucun binaire natif) : Vorbis (MIT) et Opus (BSD-3). Voir THIRD_PARTY_NOTICES.md. -->
+    <PackageReference Include="NVorbis" Version="0.10.5" />
+    <PackageReference Include="Concentus" Version="2.2.2" />
+  </ItemGroup>
 </Project>

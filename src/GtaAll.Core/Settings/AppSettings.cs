@@ -6,11 +6,33 @@ namespace GtaAll.Core.Settings;
 
 public sealed class AppSettings
 {
-    public int Version { get; set; } = 2;
+    public const int CurrentVersion = 3;
+    public int Version { get; set; } = CurrentVersion;
     public bool FirstRunCompleted { get; set; }
-    public List<ModuleId> EnabledModules { get; set; } = new() { ModuleId.Rpf9 };
+    public List<ModuleId> EnabledModules { get; set; } = DefaultModules();
+
+    /// <summary>Tous les modules implémentés : le logiciel est une visionneuse complète dès le premier lancement.</summary>
+    public static List<ModuleId> DefaultModules() => ModuleCatalog.All.Where(m => m.Implemented).Select(m => m.Id).ToList();
     /// <summary>Dossier de cache et d'export choisi ; vide = dossier par défaut.</summary>
     public string? WorkDirectory { get; set; }
+
+    /// <summary>Derniers dossiers/fichiers ouverts, du plus récent au plus ancien (10 au plus).</summary>
+    public List<string> RecentPaths { get; set; } = new();
+    /// <summary>Budget mémoire du cache d'aperçus, en Mo (images et sons décodés).</summary>
+    public int CacheBudgetMb { get; set; } = 256;
+    /// <summary>Lance la lecture d'un son dès qu'on le sélectionne.</summary>
+    public bool AutoPlayAudio { get; set; }
+    public const int MaxRecent = 10;
+    public long CacheBudgetBytes => Math.Clamp(CacheBudgetMb, 16, 4096) * (1L << 20);
+
+    /// <summary>Place un chemin en tête des récents (sans doublon, 10 au plus).</summary>
+    public void RememberPath(string path)
+    {
+        RecentPaths ??= new();
+        RecentPaths.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        RecentPaths.Insert(0, path);
+        if (RecentPaths.Count > MaxRecent) RecentPaths.RemoveRange(MaxRecent, RecentPaths.Count - MaxRecent);
+    }
     public string? LastSourceDirectory { get; set; }
 
     public AppearanceSettings Appearance { get; set; } = new();
@@ -66,8 +88,18 @@ public sealed class AppSettings
     public void Normalize()
     {
         EnabledModules = EnabledModules == null
-            ? new List<ModuleId> { ModuleId.Rpf9 }   // liste absente : valeur par défaut (une liste vide, elle, est respectée)
+            ? DefaultModules()   // liste absente : valeur par défaut (une liste vide, elle, est respectée)
             : EnabledModules.Where(m => Enum.IsDefined(m)).Distinct().Where(m => ModuleCatalog.Get(m).Implemented).ToList();
+        // Migration : avant la version 3, seuls des modules d'inspection existaient. Les modules ajoutés depuis (visionneuse complète)
+        // sont activés une fois, sans toucher aux choix déjà faits pour les autres.
+        if (Version < 3)
+        {
+            foreach (var m in new[] { ModuleId.Images, ModuleId.Zip, ModuleId.Audio, ModuleId.Structured, ModuleId.Ttpf })
+                if (ModuleCatalog.Get(m).Implemented && !EnabledModules.Contains(m)) EnabledModules.Add(m);
+            Version = CurrentVersion;
+        }
+        RecentPaths = (RecentPaths ?? new()).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxRecent).ToList();
+        CacheBudgetMb = Math.Clamp(CacheBudgetMb == 0 ? 256 : CacheBudgetMb, 16, 4096);
         Appearance ??= new AppearanceSettings();
         StartupNotices.AddRange(Appearance.Normalize());
         PreviousAppearance?.Normalize();

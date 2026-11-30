@@ -80,6 +80,17 @@
 
         <Border Style="{StaticResource PanelBorder}" Margin="0,0,0,10" Padding="14">
           <StackPanel>
+            <TextBlock Text="Visionneuse" Style="{StaticResource PanelTitle}"/>
+            <CheckBox x:Name="AutoPlayBox" Content="Lire automatiquement un son dès qu'on le sélectionne" Margin="0,2,0,12"/>
+            <TextBlock Text="Mémoire du cache d'aperçus (images et sons déjà décodés)" Margin="0,0,0,4"/>
+            <ComboBox x:Name="CacheBudgetBox" Width="160" HorizontalAlignment="Left"/>
+            <TextBlock Style="{StaticResource MutedText}" Margin="0,6,0,0"
+                       Text="Un cache plus grand rend le retour sur un fichier déjà vu instantané, au prix de plus de mémoire."/>
+          </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource PanelBorder}" Margin="0,0,0,10" Padding="14">
+          <StackPanel>
             <TextBlock Text="Cache et exports" Style="{StaticResource PanelTitle}"/>
             <TextBox x:Name="WorkDirBox" IsReadOnly="True" Margin="0,2,0,6"/>
             <TextBlock x:Name="WorkDetailText" Style="{StaticResource MutedText}" Margin="0,0,0,6"/>

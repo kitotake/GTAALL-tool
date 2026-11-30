@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>GtaAll.BuiltIn</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\GtaAll.Core\GtaAll.Core.csproj" />
+    <ProjectReference Include="..\GtaAll.Images\GtaAll.Images.csproj" />
+    <ProjectReference Include="..\GtaAll.Archives\GtaAll.Archives.csproj" />
+    <ProjectReference Include="..\GtaAll.Textures\GtaAll.Textures.csproj" />
+    <ProjectReference Include="..\GtaAll.Audio\GtaAll.Audio.csproj" />
+    <ProjectReference Include="..\GtaAll.Video\GtaAll.Video.csproj" />
+    <ProjectReference Include="..\GtaAll.StructuredData\GtaAll.StructuredData.csproj" />
+  </ItemGroup>
+</Project>

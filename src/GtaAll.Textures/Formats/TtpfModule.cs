@@ -1,15 +1,20 @@
 using GtaAll.Core.Modules;
+using GtaAll.Core.Resources;
 using GtaAll.Core.Settings;
 using GtaAll.Core.Sources;
+using GtaAll.Textures.Containers;
 
 namespace GtaAll.Core.Formats;
 
-public sealed class TtpfModule : IFormatModule
+/// <summary>Magasins de textures TTPF/RDS5. Les fichiers .dds appartiennent au module Images.</summary>
+public sealed class TtpfModule : IResourceModule
 {
+    private static readonly IContainerProvider[] Providers = { new TtpfContainerProvider() };
     public ModuleId Id => ModuleId.Ttpf;
-    public IReadOnlyCollection<string> Extensions { get; } = new[] { ".ttpf", ".dds" };
-    public SourceClassification Classify(string path, string extension) => extension.Equals(".dds", StringComparison.OrdinalIgnoreCase)
-        ? new(SourceType.Texture, "Reconnu — prévisualisation pas encore implémentée")
-        : new(SourceType.Ttpf, "TTPF : lecture de l'index disponible (pas de décodage des pixels)");
-    public InspectionResult? Inspect(SourceFile file) => file.Type == SourceType.Ttpf ? TtpfInspector.Inspect(file.Path, file.Size) : null;
+    public string DisplayName => "Textures TTPF";
+    public IReadOnlyCollection<string> Extensions { get; } = new[] { ".ttpf" };
+    public IReadOnlyList<ResourceTypeInfo> KnownTypes { get; } = new[] { new ResourceTypeInfo(".ttpf", "Magasin TTPF", ResourceCategory.Archive) };
+    public IReadOnlyList<IContainerProvider> Containers => Providers;
+    public SourceClassification Classify(string path, string extension) => new(SourceType.Ttpf, "TTPF : s'ouvre comme un dossier de textures (aperçu et export DDS/PNG)");
+    public InspectionResult? Inspect(SourceFile file) => TtpfInspector.Inspect(file.Path, file.Size);
 }

@@ -1,15 +1,17 @@
-Correctif de vitesse pour les textures (GTAALL-tool)
+GTAALL-tool - visionneuse de ressources (WPF / .NET 8)
 
-Copie les dossiers src et tests par-dessus ceux de ton depot (memes chemins), puis :
+DEMARRAGE RAPIDE (Windows 10/11)
+  1. Ouvrir GtaAllTool.sln dans Visual Studio 2022 (17.8 ou plus, charge ".NET Desktop").
+  2. Laisser la restauration NuGet se faire (NAudio, NVorbis, Concentus).
+  3. Projet de demarrage : GtaAll.App   ->   F5.
+  Ou :  dotnet build GtaAllTool.sln   puis   dotnet run --project src/GtaAll.App
 
-  dotnet build GtaAllTool.sln -c Release
-  dotnet run -c Release --project tests\GtaAll.Core.SmokeTests
+TESTS (sans WPF, partout)
+  dotnet run --project tests/GtaAll.Core.SmokeTests
+  dotnet run -c Release --project tests/GtaAll.Viewer.Tests
 
-Fichiers :
-  src/GtaAll.Textures/Decoding/TtpfChunkCache.cs   NOUVEAU : cache des blocs zlib decompresses
-  src/GtaAll.Textures/Decoding/TtpfImages.cs       ReadVirtual / DecodeMip acceptent un cache (parametre optionnel)
-  src/GtaAll.Textures/Decoding/TtpfContactSheet.cs utilise le cache (--apercu)
-  src/GtaAll.Diag/TextureTools.cs                  utilise le cache (--export)
-  tests/GtaAll.Core.SmokeTests/Program.cs          +4 tests du cache
+IMPORTANT : la partie WPF (GtaAll.App) n'a pas pu etre compilee ni lancee dans l'environnement de
+developpement (Linux). Tout le reste est compile et teste. Si Visual Studio signale une erreur dans
+GtaAll.App, c'est la seule zone non validee par compilation : voir README.md, section "Etat de la verification".
 
-Aucune API existante ne change : l'appli WPF et les autres projets compilent sans modification.
+Documentation : README.md, docs/ARCHITECTURE.md, docs/AJOUTER-UN-MODULE.md

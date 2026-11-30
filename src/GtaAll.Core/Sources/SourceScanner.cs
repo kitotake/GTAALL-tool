@@ -2,7 +2,7 @@ using GtaAll.Core.Formats;
 
 namespace GtaAll.Core.Sources;
 
-public enum SourceType { Rpf9, RpfOther, Ttpf, Audio, Video, Texture, Structured, Unknown }
+public enum SourceType { Rpf9, RpfOther, Ttpf, Audio, Video, Texture, Structured, Unknown, Image, Zip }
 
 public sealed record SourceFile(string Path, string RelativePath, long Size, SourceType Type, string Status)
 {
