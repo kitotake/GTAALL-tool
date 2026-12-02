@@ -1,5 +1,9 @@
 Console.WriteLine("== Imaging ==");  ImagingTests.Run();
 Console.WriteLine("== Audio ==");    AudioTests.Run();
+Console.WriteLine("== Audio AWC =="); AwcTests.Run();
+Console.WriteLine("== Indexeur RPF9 (régressions) =="); Rpf9IndexerTests.Run();
+Console.WriteLine("== Inflateur (différentiel) =="); ZlibDifferentialTests.Run();
+Console.WriteLine("== RBF et PSO =="); StructuredBinaryTests.Run();
 Console.WriteLine("== Ressources ==");  ResourceTests.Run();
 Console.WriteLine("== Interface (ViewModels) =="); PresentationTests.Run();
 Console.WriteLine("== Interface WPF (XAML) =="); XamlTests.Run();

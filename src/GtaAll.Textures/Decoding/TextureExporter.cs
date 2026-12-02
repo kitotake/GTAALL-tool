@@ -21,7 +21,8 @@ public static class TextureExporter
     /// Refuse un dossier de sortie situé dans le dossier de la source. Les textures non décodables sont comptées, pas essayées.
     /// L'annulation n'est pas une erreur : le bilan indique <see cref="ExportResult.Cancelled"/> et garde ce qui est déjà écrit.
     /// <paramref name="allSlices"/> : pour un cube ou un tableau, un PNG par face/tranche (<c>nom_s0.png</c>…) et un seul DDS cubemap ou
-    /// tableau qui les contient toutes ; sinon, seule la première tranche est exportée.
+    /// tableau qui les contient toutes ; sinon, seule la première tranche est exportée. Un volume 3D est toujours exporté en entier
+    /// (un PNG par plan de profondeur, un DDS Texture3D).
     /// </summary>
     public static ExportResult ExportAll(string ttpfPath, TtpfStore st, IEnumerable<TextureRow> rows, string outDir, bool dds,
                                          IProgress<ExportProgress>? progress = null, CancellationToken ct = default, bool allSlices = false)
@@ -48,7 +49,7 @@ public static class TextureExporter
             }
             else
             {
-                int n = allSlices ? TtpfImages.SliceCount(r.Texture) : 1;
+                int n = allSlices || TtpfImages.IsVolume(r.Texture) ? TtpfImages.SliceCount(r.Texture) : 1;   // un volume est toujours exporté en entier
                 var imgs = new List<DecodedTexture>(n);
                 string? why = null;
                 for (int sl = 0; sl < n; sl++)
@@ -76,8 +77,9 @@ public static class TextureExporter
                         var all = new byte[imgs.Sum(i => i.RawElements.Length)];
                         int at = 0;
                         foreach (var i in imgs) { i.RawElements.CopyTo(all, at); at += i.RawElements.Length; }
-                        File.WriteAllBytes(Path.Combine(outDir, name + ".dds"),
-                            ImageFiles.DdsBytes(imgs[0].Width, imgs[0].Height, r.Texture.DxgiFormat, all, imgs.Count, TtpfImages.IsCube(r.Texture)));
+                        File.WriteAllBytes(Path.Combine(outDir, name + ".dds"), TtpfImages.IsVolume(r.Texture)
+                            ? ImageFiles.DdsBytesVolume(imgs[0].Width, imgs[0].Height, imgs.Count, r.Texture.DxgiFormat, all)
+                            : ImageFiles.DdsBytes(imgs[0].Width, imgs[0].Height, r.Texture.DxgiFormat, all, imgs.Count, TtpfImages.IsCube(r.Texture)));
                     }
                     ok++;
                 }

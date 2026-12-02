@@ -1,20 +1,22 @@
 namespace GtaAll.Core.Formats;
 
-public sealed record IndexProgress(long Position, long Length, long Streams, long Entries);
+public sealed record IndexProgress(long Position, long Length, long Streams, long Entries, string? Phase = null);
 
 /// <summary>
 /// Indexation par « carving » zlib d'une archive RPF9, en lecture seule
-/// (algorithme décrit dans GTA6-Asset-Info/formats/01-rpf9.md ; implémentation originale).
+/// (algorithme décrit dans GTA6-Asset-Info/formats/01-rpf9.md ; implémentation originale), puis repérage des AWC stockés sans compression
+/// (<see cref="RawAwcCarver"/>, seconde lecture de l'archive).
 /// Monothread : les performances sur de très gros fichiers ne sont pas mesurées.
 /// </summary>
 public static class Rpf9Indexer
 {
     private const int ScanChunk = 1 << 20;
     private const int DecodeWindow = 16 << 20;
+    private const int FirstWindow = 256 << 10;   // fenêtre de décodage initiale ; agrandie (×8, jusqu'à DecodeWindow) seulement si le flux est tronqué par la fenêtre
     private const int MaxInflated = 256 << 20;
     private const int HeadSize = 32;
 
-    public static Rpf9Index Build(string path, IProgress<IndexProgress>? progress, CancellationToken ct)
+    public static Rpf9Index Build(string path, IProgress<IndexProgress>? progress, CancellationToken ct, bool findRawAwc = true)
     {
         var fi = new FileInfo(path);
         using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -26,7 +28,7 @@ public static class Rpf9Indexer
 
         var idx = new Rpf9Index
         {
-            ArchivePath = fi.FullName, ArchiveLength = length, LastWriteTicks = fi.LastWriteTimeUtc.Ticks,
+            Version = Rpf9Index.CurrentVersion, ArchivePath = fi.FullName, ArchiveLength = length, LastWriteTicks = fi.LastWriteTimeUtc.Ticks,
             HeaderFields = header.Fields.Select(f => new Rpf9Index.HeaderFieldDto(f.Offset, f.Size, f.Name, f.Value, f.Confidence)).ToList(),
             Warnings = header.Warnings.ToList()
         };
@@ -34,30 +36,57 @@ public static class Rpf9Indexer
 
         var scan = new byte[ScanChunk];
         var win = new byte[DecodeWindow];
+        // Les AWC sont stockés bruts (pas de flux zlib) : on les cherche d'abord, pour que le passage zlib sache où ils sont.
+        // Sans cela, un flux zlib situé après un AWC serait joint à l'entrée précédente par-dessus l'AWC.
+        var awcs = findRawAwc
+            ? RawAwcCarver.Find(h, header.TocEnd, length,
+                p => progress?.Report(new IndexProgress(p, length, 0, 0, "Recherche des AWC non compressés")), ct)
+            : new List<Rpf9Entry>();
+        var awcDead = new bool[awcs.Count];   // AWC finalement situé à l'intérieur d'un flux zlib : écarté
+
         long pos = Align16(header.TocEnd);
         Rpf9Entry? cur = null;
         bool prevFull = false;
+        long prevEnd = header.TocEnd;
         var lastReport = Environment.TickCount64;
+
+        long bufStart = -1; int bufLen = 0;   // fenêtre de scan déjà lue : réutilisée tant que pos y reste (pas de relecture après chaque flux)
 
         while (pos + 2 <= length)
         {
             ct.ThrowIfCancellationRequested();
-            int n = RandomAccess.Read(h, scan.AsSpan(0, (int)Math.Min(ScanChunk, length - pos)), pos);
-            if (n < 2) break;
+            if (bufStart < 0 || pos < bufStart || pos + 2 > bufStart + bufLen)
+            {
+                bufLen = RandomAccess.Read(h, scan.AsSpan(0, (int)Math.Min(ScanChunk, length - pos)), pos);
+                bufStart = pos;
+                if (bufLen < 2) break;
+            }
+            int baseIdx = (int)(pos - bufStart);
+            int n = bufLen - baseIdx;                       // octets restants dans la fenêtre à partir de pos
             bool advanced = false;
             for (int i = 0; i + 2 <= n; i += 16)
             {
-                if (scan[i] != 0x78 || scan[i + 1] != 0xDA) continue;
+                if (scan[baseIdx + i] != 0x78 || scan[baseIdx + i + 1] != 0xDA) continue;
                 long at = pos + i;
-                int wn = RandomAccess.Read(h, win.AsSpan(0, (int)Math.Min(DecodeWindow, length - at)), at);
-                if (!ZlibInflater.TryInflate(win, 0, wn, MaxInflated, out var data, out int outLen, out int used)) continue;
+
+                // fenêtre de décodage progressive : un flux valide est trouvé comme avant (jusqu'à 16 Mio), mais un faux candidat
+                // (données invalides) ne coûte plus une copie de 16 Mio ; on n'agrandit que si le flux est réellement tronqué par la fenêtre
+                ZlibInflater.InflateStatus status; byte[] data; int outLen, used;
+                for (int size = FirstWindow; ; size = Math.Min(size * 8, DecodeWindow))
+                {
+                    int wn = RandomAccess.Read(h, win.AsSpan(0, (int)Math.Min(size, length - at)), at);
+                    status = ZlibInflater.Inflate(win, 0, wn, MaxInflated, out data, out outLen, out used);
+                    if (status != ZlibInflater.InflateStatus.NeedMoreInput || wn < size || size >= DecodeWindow) break;
+                }
+                if (status != ZlibInflater.InflateStatus.Ok) continue;
 
                 var head = data.AsSpan(0, Math.Min(HeadSize, outLen)).ToArray();
                 var kind = EntryClassifier.Classify(head);
                 long end = at + used;
                 bool looksLikeStart = kind != EntryKind.Bin;
                 bool resourceMisaligned = (kind == EntryKind.Resource || kind == EntryKind.RageObj) && (at & 0xFFF) != 0x10;
-                bool join = cur != null && (prevFull || !looksLikeStart || resourceMisaligned);
+                bool awcBetween = HasLiveAwcIn(awcs, awcDead, prevEnd, at);
+                bool join = cur != null && !awcBetween && (prevFull || !looksLikeStart || resourceMisaligned);
 
                 if (join)
                 {
@@ -69,13 +98,16 @@ public static class Rpf9Indexer
                     idx.Entries.Add(cur);
                 }
                 prevFull = outLen == 65536;
+                prevEnd = end;
+                KillAwcInside(awcs, awcDead, at, end);
                 idx.StreamCount++; idx.CoveredBytes += used;
                 pos = Align16(end);
                 advanced = true;
                 break;
             }
-            if (!advanced) pos += n - (n % 16 == 0 ? 0 : n % 16) + (n % 16 == 0 ? 0 : 0);
-            if (!advanced && n % 16 != 0) pos = Align16(pos);
+            // aucun flux dans ce qui reste de la fenêtre : on la passe entièrement. Toujours avancer d'au moins 16 octets (queue de fichier
+            // de 2 à 15 octets : l'ancienne avance était nulle et l'indexation ne se terminait jamais).
+            if (!advanced) pos += Math.Max(16, n - n % 16);
 
             long now = Environment.TickCount64;
             if (now - lastReport > 500)
@@ -85,7 +117,11 @@ public static class Rpf9Indexer
             }
         }
         progress?.Report(new IndexProgress(length, length, idx.StreamCount, idx.Entries.Count));
-        if (idx.StreamCount == 0 && length > header.TocEnd)
+
+        for (int k = 0; k < awcs.Count; k++) if (!awcDead[k]) idx.Entries.Add(awcs[k]);
+        if (awcs.Count > 0) idx.Entries.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+
+        if (idx.StreamCount == 0 && idx.Entries.Count == 0 && length > header.TocEnd)
         {
             double e = DataEntropy(h, header.TocEnd, length);
             idx.Warnings.Add(e >= 7.5
@@ -96,6 +132,27 @@ public static class Rpf9Indexer
     }
 
     private static long Align16(long v) => (v + 15) & ~15L;
+
+    // Les AWC sont triés par offset croissant (ordre de découverte).
+    private static int LowerBound(List<Rpf9Entry> awcs, long offset)
+    {
+        int lo = 0, hi = awcs.Count;
+        while (lo < hi) { int mid = (lo + hi) >>> 1; if (awcs[mid].Offset < offset) lo = mid + 1; else hi = mid; }
+        return lo;
+    }
+
+    /// <summary>Un AWC encore valide commence-t-il dans [from, to) ? (entre la fin du flux précédent et le début du suivant)</summary>
+    private static bool HasLiveAwcIn(List<Rpf9Entry> awcs, bool[] dead, long from, long to)
+    {
+        for (int k = LowerBound(awcs, from); k < awcs.Count && awcs[k].Offset < to; k++) if (!dead[k]) return true;
+        return false;
+    }
+
+    /// <summary>Un AWC dont l'en-tête tombe à l'intérieur d'un flux zlib trouvé fait partie de ce flux (contenu stocké tel quel) : écarté.</summary>
+    private static void KillAwcInside(List<Rpf9Entry> awcs, bool[] dead, long streamStart, long streamEnd)
+    {
+        for (int k = LowerBound(awcs, streamStart + 1); k < awcs.Count && awcs[k].Offset < streamEnd; k++) dead[k] = true;
+    }
 
     /// <summary>Entropie de Shannon (0–8 bits/octet) d'un échantillon des données ; sert uniquement à qualifier un avertissement.</summary>
     private static double DataEntropy(Microsoft.Win32.SafeHandles.SafeFileHandle h, long from, long length)

@@ -1,7 +1,7 @@
 namespace GtaAll.Core.Formats;
 
 /// <summary>
-/// Export brut d'une entrée : concaténation des flux zlib décompressés.
+/// Export brut d'une entrée : concaténation des flux zlib décompressés, ou copie telle quelle des octets d'une entrée non compressée (AWC).
 /// Les ressources RAGE (pages système/graphiques) ne sont PAS réassemblées ni converties à ce stade.
 /// </summary>
 public static class Rpf9Exporter
@@ -21,6 +21,21 @@ public static class Rpf9Exporter
     public static void CopyEntryTo(string archivePath, Rpf9Entry e, Stream destination, CancellationToken ct)
     {
         using var h = File.OpenHandle(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (e.Kind == EntryKind.Awc && e.StreamCount == 0)
+        {
+            // entrée non compressée : copie directe de la plage [Offset, EndOffset)
+            var copy = new byte[(int)Math.Min(Math.Max(e.CompressedSize, 1), 1 << 20)];
+            long at = e.Offset;
+            while (at < e.EndOffset)
+            {
+                ct.ThrowIfCancellationRequested();
+                int got = RandomAccess.Read(h, copy.AsSpan(0, (int)Math.Min(copy.Length, e.EndOffset - at)), at);
+                if (got <= 0) throw new InvalidDataException($"Archive tronquée à 0x{at:X}.");
+                destination.Write(copy, 0, got);
+                at += got;
+            }
+            return;
+        }
         var buf = new byte[(int)Math.Min(e.CompressedSize + 16, 64 << 20)];
         long pos = e.Offset;
         while (pos < e.EndOffset)

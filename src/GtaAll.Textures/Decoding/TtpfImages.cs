@@ -88,7 +88,10 @@ public static class TtpfImages
         return ms.ToArray();
     }
 
-    /// <summary>Nombre de tranches d'une texture (1 : 2D simple ; 6 : cube ; N : tableau), ou 1 si sa disposition n'est pas gérée.</summary>
+    /// <summary>Vrai pour une texture 3D (volume) : ses « tranches » sont les plans de profondeur.</summary>
+    public static bool IsVolume(TtpfTexture t) => t.Kind == 6;
+
+    /// <summary>Nombre de tranches d'une texture (1 : 2D simple ; 6 : cube ; N : tableau ou profondeur d'un volume), ou 1 si sa disposition n'est pas gérée.</summary>
     public static int SliceCount(TtpfTexture t) => TextureLayouts.LayoutFor(t, t.Mips)?.Slices ?? 1;
 
     /// <summary>Vrai pour un cube (tuilage 9-12).</summary>
@@ -104,8 +107,7 @@ public static class TtpfImages
     {
         layout = null; a = b = 0;
         if (mip < 0 || mip >= t.Mips) return Fail(TextureIssue.MipOutOfRange, "mip inexistante");
-        if (t.Kind == 6) return Fail(TextureIssue.Volume3D, $"texture 3D ({t.Slices} tranches de profondeur) : non gérée");
-        if (t.Kind is not (2 or 4 or 10)) return Fail(TextureIssue.UnknownKind, $"type de ressource {t.Kind} inconnu : non géré");
+        if (t.Kind is not (2 or 4 or 6 or 10)) return Fail(TextureIssue.UnknownKind, $"type de ressource {t.Kind} inconnu : non géré");
         bool cube = TextureLayouts.IsCubeTile(t.TileMode);
         if (t.Kind == 4 && !cube) return Fail(TextureIssue.CubeTileMode, $"cube avec le mode de tuilage {t.TileMode} (9 à 12 attendus) : non géré");
         if (TextureLayouts.FromDxgi(t.DxgiFormat) == TexFmt.Unknown)
@@ -113,6 +115,9 @@ public static class TtpfImages
                 ? $"format DXGI {t.DxgiFormat} non reconnu" : $"format {t.FormatName} (DXGI {t.DxgiFormat}) non reconnu");
         if (t.TileMode > 3 && !cube) return Fail(TextureIssue.TileMode, $"mode de tuilage {t.TileMode} non géré (0 à 3, et 9 à 12 pour les cubes)");
         layout = TextureLayouts.LayoutFor(t, t.Mips);
+        if (layout == null && t.Kind == 6)
+            return Fail(TextureIssue.Volume3D, $"texture 3D {t.FormatName} {t.Width}×{t.Height}×{t.Slices}, {t.Mips} mip(s), tuilage {t.TileMode} : seuls les volumes à une mip, " +
+                "en tuilage 1 à 3 et à éléments non compressés de 2 ou 8 octets sont pris en charge");
         if (layout == null)
             return Fail(TextureIssue.Layout, $"disposition Gfx10 impossible pour {t.FormatName} {t.Width}×{t.Height} en tuilage {t.TileMode}" + (cube ? " (cube)" : ""));
         if (slice < 0 || slice >= layout.Slices) return Fail(TextureIssue.SliceOutOfRange, $"tranche {slice} inexistante ({layout.Slices} tranche(s))");
@@ -137,10 +142,48 @@ public static class TtpfImages
             int fl = ch[i].Flags;
             if (fl is 0x00 or 0x20 || BcPackCodecs.CanDecode(fl)) continue;
             return BcPackCodecs.IsBcPack(fl)
-                ? Fail(TextureIssue.BcPack, $"en blocs {ch[i].Codec} (non décodés)")
+                ? Fail(TextureIssue.BcPack, $"en blocs {ch[i].Codec} (non décodés : seul BCPack BC1 est pris en charge, de façon approchée)")
                 : Fail(TextureIssue.UnknownChunk, $"bloc de type inconnu 0x{fl:X2} (non décodé)");
         }
         return TextureDiagnosis.Success;
+    }
+
+    /// <summary>
+    /// Codes de codec (drapeaux de bloc) des blocs qui portent la mip 0 de la texture, sans doublon, dans l'ordre du magasin.
+    /// Vide si la disposition de la texture n'est pas gérée (la plage de données est alors inconnue).
+    /// </summary>
+    public static IReadOnlyList<int> ChunkFlags(TtpfStore st, TtpfTexture t)
+    {
+        var res = new List<int>();
+        var d = Plan(t, 0, 0, out _, out long a, out long b);
+        if (!d.Ok) return res;
+        long start = t.Virt + a, end = t.Virt + b;
+        var ch = st.Chunks;
+        for (int i = 0; i + 1 < ch.Count; i++)
+        {
+            long v0 = ch[i].VirtualOffset, v1 = ch[i + 1].VirtualOffset;
+            if (v1 <= start || v0 >= end) continue;
+            if (!res.Contains(ch[i].Flags)) res.Add(ch[i].Flags);
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// Vrai si la mip 0 de la texture s'appuie sur au moins un bloc BCPack décodé de façon approchée (rendu non exact bit à bit : à signaler).
+    /// </summary>
+    public static bool UsesApproximateBcPack(TtpfStore st, TtpfTexture t)
+    {
+        var d = Plan(t, 0, 0, out _, out long a, out long b);
+        if (!d.Ok) return false;
+        long start = t.Virt + a, end = t.Virt + b;
+        var ch = st.Chunks;
+        for (int i = 0; i + 1 < ch.Count; i++)
+        {
+            long v0 = ch[i].VirtualOffset, v1 = ch[i + 1].VirtualOffset;
+            if (v1 <= start || v0 >= end) continue;
+            if (BcPackCodecs.IsApproximate(ch[i].Flags)) return true;
+        }
+        return false;
     }
 
     /// <summary>Message d'indisponibilité de la mip <paramref name="mip"/> (null = décodable en principe). Voir <see cref="Diagnose"/>.</summary>
@@ -161,7 +204,7 @@ public static class TtpfImages
         if (!d.Ok) { problem = d.Message; return null; }
         if (t.Virt + b > st.VirtualSizeField + (1L << 32) * 8) { problem = "adresse hors de l'espace virtuel"; return null; }
         var data = ReadVirtual(fs, st, t.Virt + a, b - a, out long missing, cache);
-        if (missing > 0) { problem = $"{missing:N0} octets en blocs BCPack (non décodés)"; return null; }
+        if (missing > 0) { problem = $"{missing:N0} octets en blocs BCPack non décodés (codec non géré, flux tronqué ou invalide, emplacement de fenêtre inconnu ou référence d'index avant le bloc 0)"; return null; }
         return layout!.Untile(data, a, mip, slice);
     }
 

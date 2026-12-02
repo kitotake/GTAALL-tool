@@ -72,6 +72,33 @@ internal static class TextureTools
         return ok > 0 || sheetCode == 0 && previewPage != null ? 0 : 1;
     }
 
+    /// <summary>
+    /// Écrit le rapport CSV des textures non décodables ou décodées de façon approchée, et affiche le bilan par cause, par format et les codecs inconnus.
+    /// N'écrit que le fichier demandé, jamais dans le dossier de la source.
+    /// </summary>
+    public static int WriteReport(string ttpf, string reportPath)
+    {
+        var st = TtpfInspector.Read(ttpf);
+        var src = Path.GetDirectoryName(Path.GetFullPath(ttpf))!;
+        var outDir = Path.GetDirectoryName(Path.GetFullPath(reportPath))!;
+        SafeFileAccess.EnsureOutputOutsideSources(src, outDir);
+        Directory.CreateDirectory(outDir);
+        var rows = TextureCatalog.Build(st);
+        using (var fs = File.OpenRead(ttpf)) rows = TextureCatalog.VerifyBcPack(fs, st, rows);
+        int lines = TextureCatalog.WriteReport(reportPath, st, rows);
+        int bad = rows.Count(r => !r.Decodable);
+        Console.WriteLine($"{rows.Count} texture(s), {bad} non décodable(s), {rows.Count(r => r.Decodable && TtpfImages.UsesApproximateBcPack(st, r.Texture))} décodée(s) de façon approchée.");
+        Console.WriteLine($"rapport écrit : {reportPath} ({lines} ligne(s))");
+        if (bad > 0)
+        {
+            Console.WriteLine("Par cause  : " + TextureCatalog.Summarize(rows));
+            Console.WriteLine("Par format : " + TextureCatalog.SummarizeByFormat(rows));
+            var unk = TextureCatalog.UnknownCodecs(st, rows);
+            if (unk.Count > 0) Console.WriteLine("Codecs de bloc inconnus : " + string.Join(", ", unk.Select(k => $"0x{k.Key:X2} (x{k.Value})")));
+        }
+        return 0;
+    }
+
     /// <summary>Tableau des textures (aucun pixel lu) : hash, taille, format, mips, et « ok » ou la raison pour laquelle elle n'est pas décodable.</summary>
     private static int List(TtpfStore st, List<TtpfTexture> list, int max)
     {

@@ -8,6 +8,8 @@ using GtaAll.Core.Sources;
 //         gtaall-diag <fichier.ttpf> --apercu <page.html> [--max N] [--hash HEX] [--taille PX]   planche-contact HTML (vignettes) à ouvrir dans un navigateur
 //                                                                                      (--hash : une seule texture ; --taille : côté max des vignettes, 160 par défaut ; ex. 1024 pour voir en grand)
 //         gtaall-diag <fichier.ttpf> --liste [--max N] [--hash HEX]              tableau des textures (hash, taille, format, décodable ou non) sans rien écrire
+//         gtaall-diag <fichier.ttpf> ... --bcpack-tables <dossier>              tables BCPack BC1 plus récentes (bc1_window.json + bc1_quad_table.json de bcpack-rs/data)
+//         gtaall-diag <fichier.ttpf> --rapport <fichier.csv>                     rapport CSV des textures non décodables ou décodées de façon approchée (cause, codecs de bloc)
 foreach (IFormatModule m in new IFormatModule[] { new Rpf9Module(), new TtpfModule(), new AudioModule(), new VideoModule(), new StructuredDataModule() })
     ModuleRegistry.Default.Register(m);
 
@@ -15,10 +17,10 @@ System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalizat
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 
 string? Opt(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
-var valueOpts = new[] { "--export", "--apercu", "--max", "--hash", "--taille" };
+var valueOpts = new[] { "--export", "--apercu", "--max", "--hash", "--taille", "--rapport", "--bcpack-tables" };
 var a = args.Where((x, i) => !x.StartsWith("--") && !(i > 0 && valueOpts.Contains(args[i - 1]))).ToArray();
 bool fast = args.Contains("--rapide"), listOnly = args.Contains("--liste");
-string? exportDir = Opt("--export"), previewPage = Opt("--apercu"), hashOpt = Opt("--hash");
+string? exportDir = Opt("--export"), previewPage = Opt("--apercu"), hashOpt = Opt("--hash"), reportPath = Opt("--rapport"), bcTables = Opt("--bcpack-tables");
 int maxTex = int.TryParse(Opt("--max"), out var mx) ? mx : (listOnly ? 100 : previewPage != null ? 60 : 5);
 int thumbPx = int.TryParse(Opt("--taille"), out var tp) ? Math.Clamp(tp, 32, 2048) : 160;
 if (a.Length != 1) { Console.WriteLine("Usage : gtaall-diag <fichier|dossier> [--rapide]"); return 2; }
@@ -41,9 +43,28 @@ try
         return 0;
     }
     if (!File.Exists(target)) { Console.WriteLine("Introuvable : " + target); return 1; }
-    if (exportDir != null || previewPage != null || listOnly)
+    if (bcTables != null)
     {
-        if (!target.EndsWith(".ttpf", StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("--export / --apercu / --liste : seulement pour un fichier .ttpf"); return 2; }
+        // tables BC1 plus récentes (dossier « data » d'un clone de bcpack-rs) : bc1_window.json et bc1_quad_table.json
+        try
+        {
+            if (GtaAll.Textures.Decoding.BcPackCodecs.Decoder is GtaAll.Textures.Decoding.BcPackBc1Decoder bcDec)
+            {
+                bcDec.Tables = GtaAll.Textures.Decoding.BcPack.BcPackBc1Tables.FromDirectory(bcTables);
+                Console.WriteLine($"tables BCPack BC1 chargées depuis {bcTables} ({bcDec.Tables.FittedCount}/256 emplacements de fenêtre connus)");
+            }
+        }
+        catch (Exception ex) when (ex is GtaAll.Textures.Decoding.BcPack.BcPackException or IOException)
+        {
+            Console.WriteLine("--bcpack-tables : " + ex.Message);
+            return 2;
+        }
+    }
+    else if (GtaAll.Textures.Decoding.BcPackCodecs.TablesNote is { } bcNote) Console.WriteLine(bcNote);
+    if (exportDir != null || previewPage != null || listOnly || reportPath != null)
+    {
+        if (!target.EndsWith(".ttpf", StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("--export / --apercu / --liste / --rapport : seulement pour un fichier .ttpf"); return 2; }
+        if (reportPath != null) return TextureTools.WriteReport(target, reportPath);
         return TextureTools.Run(target, exportDir, previewPage, maxTex, hashOpt, thumbPx, listOnly);
     }
     Report(target, fast);

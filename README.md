@@ -42,7 +42,7 @@ dotnet run -c Release --project tests/GtaAll.Viewer.Tests      # visionneuse : 3
 | **Audio** | WAV (PCM 8/16/24/32 bits, flottant, A-law, µ-law), OGG Vorbis, Opus (mono/stéréo). Export WAV 16 bits | Opus multicanal (mappage ≠ 0) refusé ; AWC reconnu par en-tête seulement, **pas de lecture** ; audio décodé en mémoire (plafond 256 Mo) |
 | **Archives ZIP** | Arborescence, sous-dossiers, ZIP imbriqués, ZIP64 ; entrées > 64 Mo lues en flux | Entrées chiffrées non gérées (message d'erreur) ; chemins `..` ignorés |
 | **Archives RPF9** | Indexation par repérage des flux zlib (index mis en cache sur disque), aperçu, export brut | **Noms d'origine indisponibles** (table des matières chiffrée, aucun déchiffrement tenté) ; autres versions de RPF refusées explicitement |
-| **Textures TTPF** | Chaque texture = un `.dds` virtuel : BC1 à BC7 (dont BC6H), RGBA8, BGRA8, R8, RG8, R16, R16F, RGBA16, RGBA16F ; cubes (DDS cubemap à 6 faces) ; tableaux (tranche 0 à l'aperçu, toutes les tranches à l'export en lot) | Blocs BCPack (aucun décodeur livré, point d'accroche prévu), textures 3D : listés en grisé avec la cause précise, jamais affichés faux. Voir `docs/TEXTURES-NON-DECODABLES.md` |
+| **Textures TTPF** | Chaque texture = un `.dds` virtuel : BC1 à BC7 (dont BC6H), RGBA8, BGRA8, R8, RG8, R16, R16F, RGBA16, RGBA16F ; cubes (DDS cubemap à 6 faces) ; tableaux (tranche 0 à l'aperçu, toutes les tranches à l'export en lot) | **BCPack BC1 décodé de façon approchée** (signalé « rendu approché » ; flux douteux refusés) ; **volumes 3D** à une mip (éléments de 2 ou 8 octets, export DDS Texture3D). Restent en grisé avec la cause précise, jamais affichés faux : BCPack BC3/BC4/BC5/BC6H/BC7 (pas encore portés, voir `docs/BCPACK-ETAT-DE-L-ART.md`) et les autres volumes. Voir `docs/TEXTURES-NON-DECODABLES.md` |
 | **Texte et données** | Texte (encodage détecté), XML et JSON indentés (DTD refusée), PSO/RBF reconnus par signature | Aperçu limité à 1 Mo ; PSO/RBF en hexadécimal (pas d'analyse de structure) |
 | **Vidéo** | En-tête Bink 1/2 | Pas de lecture |
 
@@ -67,6 +67,7 @@ Mesures réalisées par les tests (machine de développement, Linux) : PNG 3000�
 | ViewModels | Explorateur (arbre, liste, filtres, tri, recherche récursive, historique, archives, erreurs), aperçu (annulation, sélections rapides), lecteur audio, visionneuse d'image, boîte d'export : testés avec un faux thread d'interface et de faux services. Ces tests ont révélé **plusieurs défauts réels**, corrigés (sélection de l'arbre, ouverture d'archive lancée deux fois, chargement concurrent de l'arbre, liste périmée pendant l'ouverture d'une archive, annulation d'export) |
 | Extensibilité | Un module d'exemple complet (nouveau type, visualiseur, conversion) s'intègre sans toucher au noyau : testé |
 | `GtaAll.App` (WPF) | **Jamais compilé ni lancé par l'auteur de cette version** (WPF ne se compile pas sous Linux ; NuGet inaccessible depuis l'environnement). Contrôles faits à la place : XAML bien formé ; **chaque liaison `{Binding}` (134) vérifiée par réflexion contre le ViewModel**, chaque ressource (287) et gestionnaire (34) résolus (test `XamlTests`, rejoué à chaque exécution) ; code C# compilé par Roslyn sans les assemblies WPF : aucune erreur sur les API du projet. **Ce n'est pas une compilation WPF** |
+| BCPack BC1, volumes 3D, rapport de diagnostic (ajouts de décembre 2026) | **Jamais compilés ni exécutés en C#** (environnement sans `dotnet`). Vérifiés à la place : miroir Python de la logique contre le décodeur de référence de bcpack-rs et contre des flux fabriqués par un encodeur de test, adressage 3D injectif, contrôle d'équilibre syntaxique. Les tests `SmokeTests` correspondants sont à exécuter. Rendu sur données réelles non vérifié |
 | Lecture audio (NAudio), décodage WIC | Écrits d'après l'API documentée, **jamais exécutés** |
 | Aspect visuel | **Jamais vu** : mise en page, thèmes, icônes à valider à l'œil |
 | Archives réelles du jeu | Jamais testé (données synthétiques uniquement) ; les noms de paquets NuGet/versions ont été vérifiés dans les sources officielles, la restauration depuis nuget.org n'a pas été exécutée |
@@ -102,6 +103,8 @@ Voir [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). En bref : un noyau (`GtaAll
 
 ## Ligne de commande
 `GtaAll.Diag` (rapport texte, aperçu de textures, export) reste disponible : `dotnet run --project src/GtaAll.Diag -- fichier.ttpf --apercu page.html` ou `--export dossier`. Le dossier de sortie doit être hors des sources.
+
+Textures non décodables : `dotnet run --project src/GtaAll.Diag -- fichier.ttpf --rapport rapport.csv` écrit un CSV (cause, format, codecs de bloc) et affiche le bilan par cause et par format. Tables BCPack BC1 plus récentes (dossier `data` d'un clone de bcpack-rs) : `--bcpack-tables <dossier>` ou variable d'environnement `GTAALL_BCPACK_TABLES_DIR`.
 
 ## Usage légitime
 Travaillez uniquement avec vos propres fichiers. Ne redistribuez pas les ressources extraites.

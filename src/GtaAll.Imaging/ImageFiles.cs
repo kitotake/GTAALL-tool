@@ -84,6 +84,29 @@ public static class ImageFiles
         return o;
     }
 
+    /// <summary>
+    /// DDS Texture3D à une mip, en-tête DX10 (dimension 3D, profondeur <paramref name="depth"/>). <paramref name="elements"/> contient les
+    /// <paramref name="depth"/> tranches de profondeur l'une après l'autre, de même taille.
+    /// </summary>
+    public static byte[] DdsBytesVolume(int w, int h, int depth, int dxgi, ReadOnlySpan<byte> elements)
+    {
+        depth = Math.Max(1, depth);
+        if (elements.Length % depth != 0) throw new ArgumentException("les tranches doivent avoir la même taille");
+        var hd = new byte[4 + 124 + 20];
+        "DDS "u8.CopyTo(hd);
+        void U(int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(hd.AsSpan(o), v);
+        U(4, 124); U(8, 0x1007 | 0x80000 | 0x800000);   // CAPS|HEIGHT|WIDTH|PIXELFORMAT|LINEARSIZE|DEPTH
+        U(12, (uint)h); U(16, (uint)w); U(20, (uint)(elements.Length / depth)); U(24, (uint)depth);
+        U(28, 1);
+        U(76, 32); U(80, 4); "DX10"u8.CopyTo(hd.AsSpan(84));
+        U(108, 0x1000 | 0x8);                          // texture, complexe
+        U(112, 0x200000);                              // DDSCAPS2_VOLUME
+        U(128, (uint)dxgi); U(132, 4); U(136, 0); U(140, 1);   // dimension TEXTURE3D, arraySize 1
+        var o = new byte[hd.Length + elements.Length];
+        hd.CopyTo(o, 0); elements.CopyTo(o.AsSpan(hd.Length));
+        return o;
+    }
+
     /// <summary>Copie des pixels RGBA en BGRA (ordre attendu par WPF, PixelFormats.Bgra32). <paramref name="opaque"/> force l'alpha à 255.</summary>
     public static byte[] RgbaToBgra(byte[] rgba, bool opaque = false)
     {

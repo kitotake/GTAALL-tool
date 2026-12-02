@@ -31,6 +31,7 @@ public sealed class Rpf9Container : IResourceContainer
                 EntryKind.Rbf => (ResourceCategory.Data, "RBF"),
                 EntryKind.Resource => (ResourceCategory.Data, "Ressource RAGE"),
                 EntryKind.RageObj => (ResourceCategory.Data, "Objet RAGE"),
+                EntryKind.Awc => (ResourceCategory.Audio, "AWC"),
                 _ => (ResourceCategory.Other, "Binaire")
             };
             _items.Add(new ResourceItem(name, name, false)
@@ -40,9 +41,10 @@ public sealed class Rpf9Container : IResourceContainer
                 Tag = e, Category = cat, TypeLabel = label, IsClassified = true
             });
         }
+        int awc = index.Entries.Count(e => e.Kind == EntryKind.Awc);
         Notice = _items.Count == 0
             ? "Aucune entrée trouvée : l'archive est peut-être entièrement chiffrée (la table des matières n'est pas déchiffrée)."
-            : $"{_items.Count:N0} entrée(s) retrouvées par repérage des flux zlib. Noms d'origine indisponibles (table des matières chiffrée)."
+            : $"{_items.Count:N0} entrée(s) retrouvées par repérage des flux zlib{(awc > 0 ? $" et de {awc:N0} AWC non compressé(s) (signature ADAT)" : "")}. Noms d'origine indisponibles (table des matières chiffrée)."
               + (index.Warnings.Count > 0 ? " " + string.Join(" ", index.Warnings) : "");
     }
 
@@ -57,6 +59,8 @@ public sealed class Rpf9Container : IResourceContainer
     public Stream OpenRead(ResourceItem item)
     {
         if (item.Tag is not Rpf9Entry e) throw new InvalidOperationException("Élément inconnu de cette archive.");
+        // entrée non compressée : vue directe sur la plage du fichier, sans copie en mémoire
+        if (e.Kind == EntryKind.Awc && e.StreamCount == 0) return new RangeStream(_path, e.Offset, e.InflatedSize);
         if (e.InflatedSize > int.MaxValue) throw new NotSupportedException("Entrée trop volumineuse.");
         var ms = new MemoryStream((int)Math.Max(0, e.InflatedSize));
         Rpf9Exporter.CopyEntryTo(_path, e, ms, default);
@@ -82,10 +86,10 @@ public sealed class Rpf9ContainerProvider : IContainerProvider
 
         var fi = new FileInfo(path);
         var idx = IndexCache.TryLoad(ctx.CacheDirectory, path);
-        if (idx == null || idx.ArchiveLength != fi.Length || idx.LastWriteTicks != fi.LastWriteTimeUtc.Ticks)
+        if (idx == null || idx.Version != Rpf9Index.CurrentVersion || idx.ArchiveLength != fi.Length || idx.LastWriteTicks != fi.LastWriteTimeUtc.Ticks)
         {
             var progress = ctx.Progress == null ? null : new Progress<IndexProgress>(p =>
-                ctx.Progress.Report(new OperationProgress(p.Length > 0 ? (double)p.Position / p.Length : null, $"Indexation de {item.Name} : {p.Entries:N0} entrée(s)…")));
+                ctx.Progress.Report(new OperationProgress(p.Length > 0 ? (double)p.Position / p.Length : null, $"{p.Phase ?? "Indexation"} de {item.Name} : {p.Entries:N0} entrée(s)…")));
             idx = Rpf9Indexer.Build(path, progress, ctx.Ct);
             try { IndexCache.Save(ctx.CacheDirectory, idx); }
             catch (IOException ex) { Core.Logging.Log.Warn("cache", "écriture de l'index impossible", ex); }

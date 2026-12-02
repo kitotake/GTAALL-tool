@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace GtaAll.Core.Formats;
 
-/// <summary>Une entrée « carvée » : un ou plusieurs flux zlib contigus. Pas de nom (TOC chiffrée).</summary>
+/// <summary>Une entrée « carvée » : un ou plusieurs flux zlib contigus, ou (Kind = Awc, StreamCount = 0) un AWC stocké sans compression. Pas de nom (TOC chiffrée).</summary>
 public sealed class Rpf9Entry
 {
     public long Offset { get; set; }
@@ -18,6 +18,9 @@ public sealed class Rpf9Entry
 
 public sealed class Rpf9Index
 {
+    /// <summary>Version du contenu de l'index : un cache d'une version antérieure est refait (2 : ajout des AWC non compressés).</summary>
+    public const int CurrentVersion = 2;
+    public int Version { get; set; }
     public string ArchivePath { get; set; } = "";
     public long ArchiveLength { get; set; }
     public long LastWriteTicks { get; set; }

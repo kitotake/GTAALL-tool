@@ -28,8 +28,16 @@ public sealed class TtpfContainer : IResourceContainer
         Id = $"ttpf:{_path}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
         _store = TtpfInspector.Read(_path);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int bad = 0;
+        int bad = 0, approx = 0;
         var rows = TextureCatalog.Build(_store);
+        try
+        {
+            // vérifie pour de bon les textures BCPack décodées de façon approchée : listées grisées si le flux est refusé (au lieu d'échouer à l'ouverture)
+            using var fs = File.OpenRead(_path);
+            rows = TextureCatalog.VerifyBcPack(fs, _store, rows, _chunks);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
         foreach (var row in rows)
         {
             var t = row.Texture;
@@ -37,10 +45,11 @@ public sealed class TtpfContainer : IResourceContainer
             if (!used.Add(name)) { name += "_" + row.Index; used.Add(name); }
             var fmt = TextureLayouts.FromDxgi(t.DxgiFormat);
             int bd = TextureLayouts.BlockDim(fmt), bpe = TextureLayouts.BytesPerElement(fmt);
-            int faces = TtpfImages.IsCube(t) ? TtpfImages.SliceCount(t) : 1;
+            int faces = TtpfImages.IsCube(t) || TtpfImages.IsVolume(t) ? TtpfImages.SliceCount(t) : 1;
             long raw = bpe == 0 ? -1 : (long)((t.Width + bd - 1) / bd) * ((t.Height + bd - 1) / bd) * bpe * faces;
-            string extra = faces > 1 ? $" · cube, {faces} faces" : t.Slices > 1 && t.Kind != 6 ? $" · tableau de {t.Slices} (tranche 0)" : "";
+            string extra = TtpfImages.IsVolume(t) ? $" · volume 3D, profondeur {t.Slices}" : faces > 1 ? $" · cube, {faces} faces" : t.Slices > 1 ? $" · tableau de {t.Slices} (tranche 0)" : "";
             if (row.Reason != null) bad++;
+            else if (TtpfImages.UsesApproximateBcPack(_store, t)) { extra += " · BCPack BC1 (rendu approché)"; approx++; }
             _items.Add(new ResourceItem(name + ".dds", name + ".dds", false)
             {
                 Size = raw < 0 ? -1 : raw + DdsHeaderSize,
@@ -52,9 +61,10 @@ public sealed class TtpfContainer : IResourceContainer
                 IsClassified = true
             });
         }
-        Notice = bad == 0
+        Notice = (bad == 0
             ? $"{_items.Count:N0} texture(s). Chaque texture est présentée en DDS (mip 0)."
-            : $"{_items.Count:N0} texture(s), dont {bad:N0} non décodable(s) ({TextureCatalog.Summarize(rows)}) : listées en grisé, la cause est indiquée sur chacune.";
+            : $"{_items.Count:N0} texture(s), dont {bad:N0} non décodable(s) ({TextureCatalog.Summarize(rows)} ; par format : {TextureCatalog.SummarizeByFormat(rows)}) : listées en grisé, la cause est indiquée sur chacune.")
+            + (approx == 0 ? "" : $" {approx:N0} texture(s) BCPack BC1 décodée(s) de façon APPROCHÉE (non exacte bit à bit).");
     }
 
     public string Id { get; }
@@ -70,7 +80,8 @@ public sealed class TtpfContainer : IResourceContainer
         if (item.Tag is not TextureRow row) throw new InvalidOperationException("Élément inconnu de ce magasin.");
         if (item.Unavailable != null) throw new NotSupportedException(item.Unavailable);
         var t = row.Texture;
-        int faces = TtpfImages.IsCube(t) ? TtpfImages.SliceCount(t) : 1;
+        bool volume = TtpfImages.IsVolume(t);
+        int faces = TtpfImages.IsCube(t) || volume ? TtpfImages.SliceCount(t) : 1;
         var parts = new List<byte[]>(faces);
         lock (_gate)
         {
@@ -78,14 +89,16 @@ public sealed class TtpfContainer : IResourceContainer
             for (int s = 0; s < faces; s++)
             {
                 var el = TtpfImages.ReadMipElements(fs, _store, t, 0, out var problem, _chunks, s);
-                if (el == null) throw new NotSupportedException(faces > 1 ? $"face {s} : {problem ?? "décodage impossible"}" : problem ?? "décodage impossible");
+                if (el == null) throw new NotSupportedException(faces > 1 ? $"{(volume ? "plan" : "face")} {s} : {problem ?? "décodage impossible"}" : problem ?? "décodage impossible");
                 parts.Add(el);
             }
         }
         var all = new byte[parts.Sum(p => p.Length)];
         int at = 0;
         foreach (var p in parts) { p.CopyTo(all, at); at += p.Length; }
-        return new MemoryStream(ImageFiles.DdsBytes(t.Width, t.Height, t.DxgiFormat, all, faces, cube: faces > 1), writable: false);
+        return new MemoryStream(volume
+            ? ImageFiles.DdsBytesVolume(t.Width, t.Height, faces, t.DxgiFormat, all)
+            : ImageFiles.DdsBytes(t.Width, t.Height, t.DxgiFormat, all, faces, cube: faces > 1), writable: false);
     }
 
     public void Dispose() { }

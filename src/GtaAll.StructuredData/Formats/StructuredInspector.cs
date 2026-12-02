@@ -2,7 +2,7 @@ using GtaAll.Core.Formats;
 
 namespace GtaAll.Core.Formats;
 
-/// <summary>Données structurées : XML analysé réellement ; PSO/RBF reconnus par signature seulement.</summary>
+/// <summary>Données structurées (inspection en ligne de commande) : XML analysé ; PSO/RBF reconnus par signature seulement. Leur structure est décrite par l'aperçu de l'explorateur (<c>StructuredBinaryHandler</c>).</summary>
 public static class StructuredInspector
 {
     private enum Kind { Unknown, Pso, Rbf, Xml }
@@ -25,11 +25,11 @@ public static class StructuredInspector
         {
             case Kind.Pso:
                 f.Add(new(0, 4, "signature", "PSIN (PSO)", Confidence.Confirmed));
-                n.Add("Structure interne PSO non analysée (non documentée ici) : export brut uniquement.");
+                n.Add("Structure interne PSO non analysée par cet inspecteur : l'aperçu de l'explorateur décrit les sections, la somme de contrôle et les blocs. Export brut uniquement.");
                 break;
             case Kind.Rbf:
                 f.Add(new(0, 4, "signature", "RBF0", Confidence.Confirmed));
-                n.Add("Structure interne RBF non analysée (non documentée ici) : export brut uniquement.");
+                n.Add("Structure interne RBF non analysée par cet inspecteur : l'aperçu de l'explorateur affiche l'arbre de jetons. Export brut uniquement.");
                 break;
             case Kind.Xml:
                 AnalyzeXml(path, fileLength, f, n);

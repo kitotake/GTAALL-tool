@@ -35,6 +35,7 @@ public static class TextureLayouts
     /// </summary>
     public static int MipCount(TtpfTexture t)
     {
+        if (t.Kind == 6) return 1;   // volumes : une seule mip (seul cas mesuré)
         if (IsCubeTile(t.TileMode))
         {
             int full = 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)Math.Max(t.Width, t.Height));
@@ -45,10 +46,17 @@ public static class TextureLayouts
 
     /// <summary>
     /// Disposition d'une texture 2D, d'un tableau 2D (tile 0-3) ou d'un cube (tile 9-12), ou null si le type, le mode ou le format
-    /// n'est pas géré. Les textures 3D (type 6) ne sont pas gérées.
+    /// n'est pas géré. Textures 3D (type 6) : une seule mip, tuilage 1 à 3 (SW_4KB_S), éléments non compressés de 2 ou 8 octets.
     /// </summary>
     public static Gfx10Layout? LayoutFor(TtpfTexture t, int mips)
     {
+        if (t.Kind == 6)
+        {
+            if (mips != 1 || t.TileMode is < 1 or > 3 || t.Slices < 1) return null;
+            var vf = FromDxgi(t.DxgiFormat);
+            if (BlockDim(vf) != 1) return null;
+            return Gfx10Layout.Create3D(t.Width, t.Height, t.Slices, BytesPerElement(vf));
+        }
         bool cube = IsCubeTile(t.TileMode);
         if (t.Kind is not (2 or 4 or 10)) return null;
         if (t.Kind == 4 && !cube) return null;          // un cube sans tuilage de cube : incohérent, refusé

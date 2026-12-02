@@ -9,7 +9,7 @@ using GtaAll.Core.Sources;
 
 namespace GtaAll.Core.Formats;
 
-/// <summary>Texte et données : texte brut, XML et JSON mis en forme, PSO/RBF reconnus par signature (vue hexadécimale).</summary>
+/// <summary>Texte et données : texte brut, XML et JSON mis en forme ; RBF en arbre de jetons, PSO en enveloppe (sections, somme de contrôle, blocs) avec vue hexadécimale.</summary>
 public sealed class StructuredDataModule : IResourceModule
 {
     private static readonly string[] TextExt = { ".txt", ".log", ".ini", ".cfg", ".conf", ".json", ".md", ".csv", ".lua", ".yml", ".yaml", ".html", ".htm", ".meta", ".xml" };
@@ -94,9 +94,14 @@ public sealed class TextHandler : IResourceHandler
     public void Export(ExportRequest r) => throw new NotSupportedException("Seul l'export brut est disponible pour le texte.");
 }
 
-/// <summary>PSO / RBF : formats binaires RAGE reconnus par signature ; vue hexadécimale et champs d'en-tête.</summary>
+/// <summary>
+/// PSO / RBF : formats binaires RAGE. RBF : arbre de jetons du profil observé (<see cref="RbfParser"/>), sinon vue hexadécimale avec la raison du refus.
+/// PSO : vue hexadécimale accompagnée de l'enveloppe décrite par <see cref="PsoAnalyzer"/> (sections, somme de contrôle, table de blocs).
+/// Dans les deux cas seule la structure est lue : le sens des champs n'est pas connu. Export brut uniquement.
+/// </summary>
 public sealed class StructuredBinaryHandler : IResourceHandler
 {
+    private const int MaxListedBlocks = 64;
     public ModuleId Module => ModuleId.Structured;
     public string Name => "Données binaires (PSO, RBF)";
     public bool CanHandle(ResourceItem item, ReadOnlySpan<byte> head) =>
@@ -106,10 +111,71 @@ public sealed class StructuredBinaryHandler : IResourceHandler
     {
         var head = StreamUtil.ReadHead(r.Content, ResourceRegistry.HeadSize);
         var res = StructuredInspector.Inspect(r.Item.Name, head, r.Content.Length);
-        var props = res.Fields.Select(f => new PropertyEntry(f.Name, f.Value)).ToList();
-        props.AddRange(res.Notes.Select(n => new PropertyEntry("Note", n)));
-        var bytes = StreamUtil.ReadHead(r.Content, ResourceRegistry.MaxHexBytes);
-        return new HexContent(bytes, r.Content.Length, props);
+        long length = r.Content.Length;
+
+        if (RbfParser.HasHeader(head))
+        {
+            var props = res.Fields.Select(f => new PropertyEntry(f.Name, f.Value)).ToList();
+            if (length > RbfParser.MaxBytes)
+                props.Add(new("Arbre", $"non lu : fichier de {StreamUtil.FormatSize(length)}, au-delà de {RbfParser.MaxBytes >> 20} Mo"));
+            else
+                try
+                {
+                    var doc = RbfParser.Parse(StreamUtil.ReadAll(r.Content, RbfParser.MaxBytes));
+                    var text = RbfTextFormatter.Format(doc, ResourceRegistry.MaxTextBytes, out bool cut);
+                    props.Add(new("Nœuds", doc.TreeNodes.ToString("N0")));
+                    props.Add(new("Noms de descripteurs", doc.Descriptors.Count.ToString("N0")));
+                    props.Add(new("Profondeur maximale", doc.MaxDepth.ToString()));
+                    props.Add(new("Note", "Seule la structure est lue : les types et le sens des champs ne sont pas connus. Export brut uniquement."));
+                    return new TextContent(text, "arbre RBF", cut, props);
+                }
+                catch (InvalidDataException ex) { props.Add(new("Arbre", ex.Message)); }
+            return new HexContent(StreamUtil.ReadHead(r.Content, ResourceRegistry.MaxHexBytes), length, props);
+        }
+
+        if (PsoAnalyzer.HasMagic(head) && length <= PsoAnalyzer.MaxBytes)
+        {
+            var info = PsoAnalyzer.Analyze(StreamUtil.ReadAll(r.Content, PsoAnalyzer.MaxBytes))!;
+            var props = res.Fields.Select(f => new PropertyEntry(f.Name, f.Value)).ToList();
+            AddPsoRows(props, info);
+            r.Content.Position = 0;
+            return new HexContent(StreamUtil.ReadHead(r.Content, ResourceRegistry.MaxHexBytes), length, props);
+        }
+
+        var other = res.Fields.Select(f => new PropertyEntry(f.Name, f.Value)).ToList();
+        other.AddRange(res.Notes.Select(n => new PropertyEntry("Note", n)));
+        return new HexContent(StreamUtil.ReadHead(r.Content, ResourceRegistry.MaxHexBytes), length, other);
+    }
+
+    private static void AddPsoRows(List<PropertyEntry> props, PsoInfo info)
+    {
+        if (info.IsFragment)
+        {
+            props.Add(new("Fragment", $"la section PSIN annonce {info.DeclaredFirstSection:N0} octets, {info.Available:N0} disponibles : probablement une page d'une ressource plus grande"));
+        }
+        else if (info.Sections.Count == 7)
+        {
+            props.Add(new("Sections", string.Join(", ", info.Sections.Select(x => x.Tag))));
+            foreach (var sec in info.Sections) props.Add(new($"Section {sec.Tag}", $"décalage 0x{sec.Offset:X}, {sec.Length:N0} octets"));
+            if (info.IsComplete)
+            {
+                props.Add(new("Somme de contrôle", info.ChecksumValid == true
+                    ? $"valide (0x{info.StoredChecksum:X8})"
+                    : $"NON VALIDE : stockée 0x{info.StoredChecksum:X8}, calculée 0x{info.ComputedChecksum:X8}"));
+                props.Add(new("Étiquette de plateforme", $"0x{info.PlatformTag:X8}"));
+            }
+            else props.Add(new("Pied CHKS", "longueur totale incohérente avec le fichier : somme de contrôle non vérifiée"));
+        }
+        else props.Add(new("Sections", "les sept sections attendues ne pavent pas exactement le fichier : structure non reconnue"));
+
+        if (info.Blocks.Count > 0)
+        {
+            props.Add(new("Blocs", $"{info.Blocks.Count:N0} (charge utile {info.LogicalPayload:N0} octets)"));
+            foreach (var b in info.Blocks.Take(MaxListedBlocks)) props.Add(new($"Bloc {b.Index}", $"type 0x{b.Type:X8} · {b.Size:N0} octets · charge utile à 0x{b.PayloadOffset:X}"));
+            if (info.Blocks.Count > MaxListedBlocks) props.Add(new("Blocs", $"… {info.Blocks.Count - MaxListedBlocks:N0} autre(s) non listé(s)"));
+        }
+        else if (info.BlocksReason != null) props.Add(new("Blocs", "non décrits : " + info.BlocksReason));
+        props.Add(new("Note", "Seule l'enveloppe est décrite : le schéma et les objets contenus ne sont pas analysés. Export brut uniquement."));
     }
 
     public IReadOnlyList<ExportFormat> ExportFormats(ResourceItem item) => Array.Empty<ExportFormat>();

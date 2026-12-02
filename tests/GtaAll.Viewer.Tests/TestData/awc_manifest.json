@@ -1,0 +1,130 @@
+{
+ "awc_music_2streams.awc": {
+  "streams": [
+   {
+    "index": 0,
+    "id": 439041101,
+    "codec": 11,
+    "rate": 48000,
+    "channels": 2,
+    "packets": 26,
+    "packets_sha1": "1c82344015941263d144a76b91485eba977a1fb7",
+    "header_samples": 48960,
+    "source": "opus_stereo.opus"
+   },
+   {
+    "index": 1,
+    "id": 1584361601,
+    "codec": 11,
+    "rate": 48000,
+    "channels": 1,
+    "packets": 13,
+    "packets_sha1": "e915596d167520fbd5436923744cd0018ff6136f",
+    "header_samples": 12480,
+    "source": "opus_mono.opus"
+   }
+  ],
+  "blocks": 2,
+  "block_size": 10240,
+  "data_offset": 2048,
+  "data_size": 18432,
+  "markers": [
+   {
+    "type": 2799252038,
+    "value": 7.0,
+    "time": 0
+   },
+   {
+    "type": 3902465932,
+    "value": 0.0,
+    "time": 12000
+   },
+   {
+    "type": 3902465932,
+    "value": 0.0,
+    "time": 24000
+   },
+   {
+    "type": 3666829139,
+    "value": 0.0,
+    "time": 0
+   },
+   {
+    "type": 305419896,
+    "value": 1.5,
+    "time": 36000
+   }
+  ],
+  "length": 20480
+ },
+ "awc_music_bigblock.awc": {
+  "streams": [
+   {
+    "index": 0,
+    "id": 439041101,
+    "codec": 11,
+    "rate": 48000,
+    "channels": 2,
+    "packets": 26,
+    "packets_sha1": "1c82344015941263d144a76b91485eba977a1fb7",
+    "header_samples": 48960,
+    "source": "opus_stereo.opus"
+   }
+  ],
+  "blocks": 1,
+  "block_size": 524288,
+  "data_offset": 2048,
+  "data_size": 12288,
+  "markers": [],
+  "length": 14336
+ },
+ "awc_mixed_codecs.awc": {
+  "streams": [
+   {
+    "index": 0,
+    "id": 195948557,
+    "codec": 1,
+    "rate": 48000,
+    "channels": 0,
+    "packets": 0,
+    "packets_sha1": "",
+    "header_samples": 2000,
+    "source": null
+   },
+   {
+    "index": 1,
+    "id": 1584361602,
+    "codec": 11,
+    "rate": 48000,
+    "channels": 1,
+    "packets": 13,
+    "packets_sha1": "e915596d167520fbd5436923744cd0018ff6136f",
+    "header_samples": 12480,
+    "source": "opus_mono.opus"
+   }
+  ],
+  "blocks": 1,
+  "block_size": 10240,
+  "data_offset": 2048,
+  "data_size": 10240,
+  "markers": [],
+  "length": 12288
+ },
+ "awc_not_music.awc": {
+  "streams": [],
+  "length": 4096
+ },
+ "_crc": {
+  "crc_123456789": 2309065087,
+  "crc_0_255": 2887026469
+ },
+ "_joaat": {
+  "beat": 3902465932,
+  "trackid": 2799252038,
+  "dj": 148611320,
+  "intro": 3666829139,
+  "outro": 1564521101,
+  "low": 209722732,
+  "high": 977420264
+ }
+}

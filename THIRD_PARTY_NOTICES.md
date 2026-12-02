@@ -10,6 +10,8 @@
 - **gta6-explorer / gfx10.py** (MIT) : valeurs de référence indépendantes des tests de disposition des tableaux et des cubes (`tests/GtaAll.Core.SmokeTests`).
 - **SixNG / gfx10.rs, ttpf.rs** (GPL-3.0) : description des dispositions de tableaux et de cubes (tile 9-12, copies, nombre de mips), réécrite en C# dans `Gfx10Layout.cs` et `TextureLayouts.cs` d'après la description du format, sans copie de code.
 
+- **bcpack-rs** (Ahmet Dedeler, MIT OR Apache-2.0) : portage C# du décodeur BCPack BC1, y compris la règle de la voie 1 (PR #11) (`Decoding/BcPack/BcPackBc1.cs`, `BcPackBc1Tables.cs`) et tables générées (`BcPackTables.cs`, `tools/gen_bcpack_tables.py`). Tables rANS issues de **silicon-rans** (Microsoft, MIT, © Microsoft Corporation).
+
 # Bibliothèques distribuées avec l'application (paquets NuGet)
 
 - **NAudio 2.2.1** (naudio/NAudio, MIT) : sortie audio Windows (WaveOut). Utilisé uniquement par `GtaAll.App`.

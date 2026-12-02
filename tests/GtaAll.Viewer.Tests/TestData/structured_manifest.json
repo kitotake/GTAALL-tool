@@ -1,0 +1,80 @@
+{
+ "rbf": {
+  "tree_nodes": 10,
+  "descriptors": [
+   "root",
+   "name",
+   "seed",
+   "item"
+  ],
+  "max_depth": 2,
+  "root_attributes": 2,
+  "root_children": 3,
+  "length": 130
+ },
+ "pso": {
+  "length": 220,
+  "sections": [
+   {
+    "tag": "PSIN",
+    "offset": 0,
+    "length": 96
+   },
+   {
+    "tag": "LSCH",
+    "offset": 96,
+    "length": 24
+   },
+   {
+    "tag": "LENM",
+    "offset": 120,
+    "length": 16
+   },
+   {
+    "tag": "LSNS",
+    "offset": 136,
+    "length": 32
+   },
+   {
+    "tag": "LGID",
+    "offset": 168,
+    "length": 8
+   },
+   {
+    "tag": "LRSC",
+    "offset": 176,
+    "length": 24
+   },
+   {
+    "tag": "CHKS",
+    "offset": 200,
+    "length": 20
+   }
+  ],
+  "checksum": 1403231418,
+  "platform": 3,
+  "blocks": [
+   {
+    "index": 0,
+    "type": 17,
+    "size": 20,
+    "payload_offset": 48
+   },
+   {
+    "index": 1,
+    "type": 162,
+    "size": 5,
+    "payload_offset": 80
+   }
+  ],
+  "logical_payload": 25,
+  "body_length": 96,
+  "fragment_available": 64,
+  "fragment_declared": 96
+ },
+ "jooat": {
+  "digits": 4203733269,
+  "signed_bytes": 1394764514,
+  "empty": 1793153970
+ }
+}

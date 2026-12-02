@@ -1,6 +1,7 @@
 namespace GtaAll.Core.Formats;
 
-public enum EntryKind { Bin, Resource, RageObj, Xml, Pso, Rbf, Dds, Png, Text }
+/// <summary>Valeurs enregistrées en nombre dans le cache d'index : n'ajouter qu'à la fin.</summary>
+public enum EntryKind { Bin, Resource, RageObj, Xml, Pso, Rbf, Dds, Png, Text, Awc }
 
 public static class EntryClassifier
 {
@@ -38,6 +39,6 @@ public static class EntryClassifier
     {
         EntryKind.Xml => "xml", EntryKind.Pso => "pso", EntryKind.Rbf => "rbf", EntryKind.Dds => "dds",
         EntryKind.Png => "png", EntryKind.Text => "txt", EntryKind.Resource => "resource.bin",
-        EntryKind.RageObj => "rageobj.bin", _ => "bin"
+        EntryKind.RageObj => "rageobj.bin", EntryKind.Awc => "awc", _ => "bin"
     };
 }

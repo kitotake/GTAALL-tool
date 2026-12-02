@@ -13,7 +13,7 @@ namespace GtaAll.Textures.Decoding;
 /// </summary>
 public sealed class Gfx10Layout
 {
-    private const byte X = 0, Y = 1;
+    private const byte X = 0, Y = 1, Z = 2;
 
     private static (byte axis, byte bit)[]? Equation(bool d64k, int bpe) => (d64k, bpe) switch
     {
@@ -30,6 +30,17 @@ public sealed class Gfx10Layout
         _ => null
     };
 
+    /// <summary>
+    /// Ordre des bits de coordonnées d'élément dans un bloc de 4 Kio d'une texture 3D SW_4KB_S (motif « S3 » non XOR d'AMD addrlib, MIT ;
+    /// mesuré par SixNG sur les magasins). Seuls les éléments de 2 octets (volume R16F, blocs 8×16×16) et de 8 octets (RGBA16F, blocs 8×8×8) sont connus.
+    /// </summary>
+    private static (byte axis, byte bit)[]? Equation3D(int bpe) => bpe switch
+    {
+        2 => new (byte, byte)[] { (X, 0), (Z, 0), (Y, 0), (Z, 1), (Y, 1), (X, 1), (Z, 2), (Y, 2), (X, 2), (Z, 3), (Y, 3) },
+        8 => new (byte, byte)[] { (X, 0), (Z, 0), (Y, 0), (X, 1), (Z, 1), (Y, 1), (X, 2), (Z, 2), (Y, 2) },
+        _ => null
+    };
+
     public sealed record MipPlace(int W, int H, long Offset, (int x, int y)? Tail);
 
     private readonly (byte axis, byte bit)[] _eq;
@@ -37,6 +48,10 @@ public sealed class Gfx10Layout
     public int Bpe { get; }
     public int BlockW { get; }
     public int BlockH { get; }
+    /// <summary>Profondeur d'un bloc en éléments : 1 pour la 2D, plus pour une texture 3D (dont <see cref="Slices"/> est la profondeur).</summary>
+    public int BlockD { get; }
+    /// <summary>Vrai pour une texture 3D (volume).</summary>
+    public bool Is3D => BlockD > 1;
     public long BlockBytes { get; }
     public IReadOnlyList<MipPlace> Mips => _mips;
     /// <summary>Octets d'une tranche (toute la chaîne de mips).</summary>
@@ -51,9 +66,9 @@ public sealed class Gfx10Layout
     public long Total { get; }
 
     private Gfx10Layout((byte, byte)[] eq, int bpe, int bw, int bh, long bs, MipPlace[] mips, long sliceBytes,
-        int slices = 1, bool sliceMajor = false, long baseOffset = 0, long total = -1)
+        int slices = 1, bool sliceMajor = false, long baseOffset = 0, long total = -1, int blockD = 1)
     {
-        _eq = eq; Bpe = bpe; BlockW = bw; BlockH = bh; BlockBytes = bs; _mips = mips; SliceBytes = sliceBytes;
+        _eq = eq; Bpe = bpe; BlockW = bw; BlockH = bh; BlockD = blockD; BlockBytes = bs; _mips = mips; SliceBytes = sliceBytes;
         Slices = slices; SliceMajor = sliceMajor; Base = baseOffset; Total = total >= 0 ? total : sliceBytes * slices;
     }
 
@@ -96,14 +111,31 @@ public sealed class Gfx10Layout
         return new Gfx10Layout(eq, bpe, bw, bh, bs, place, off);
     }
 
+    /// <summary>
+    /// Disposition d'une texture 3D à une seule mip de <paramref name="w"/> × <paramref name="h"/> × <paramref name="d"/> éléments : blocs de 4 Kio
+    /// (petites briques x·y·z, Z entrelacé dans l'adresse), rangés x d'abord, puis y, puis z. Null si la taille d'élément n'a pas d'équation mesurée.
+    /// </summary>
+    public static Gfx10Layout? Create3D(int w, int h, int d, int bpe)
+    {
+        var eq = Equation3D(bpe);
+        if (eq == null || w < 1 || h < 1) return null;
+        int nx = eq.Count(e => e.axis == X), ny = eq.Count(e => e.axis == Y), nz = eq.Count(e => e.axis == Z);
+        int bw = 1 << nx, bh = 1 << ny, bd = 1 << nz;
+        long bs = (long)bw * bh * bd * bpe;
+        int depth = Math.Max(1, d);
+        long total = (long)CeilDiv(w, bw) * CeilDiv(h, bh) * CeilDiv(depth, bd) * bs;
+        var mips = new[] { new MipPlace(w, h, 0, null) };
+        return new Gfx10Layout(eq, bpe, bw, bh, bs, mips, total, depth, false, 0, total, bd);
+    }
+
     private static int CeilDiv(int a, int b) => (a + b - 1) / b;
 
-    private long InBlock(int x, int y)
+    private long InBlock(int x, int y, int z = 0)
     {
         long a = 0;
         for (int k = 0; k < _eq.Length; k++)
         {
-            int v = _eq[k].axis == X ? x : y;
+            int v = _eq[k].axis == X ? x : _eq[k].axis == Y ? y : z;
             a |= (long)((v >> _eq[k].bit) & 1) << k;
         }
         return a;
@@ -170,6 +202,7 @@ public sealed class Gfx10Layout
     /// <summary>Plage [début, fin) que la mip <paramref name="m"/> de la tranche <paramref name="slice"/> occupe dans la texture.</summary>
     public (long start, long end) MipSpan(int m, int slice)
     {
+        if (Is3D) return (0, Total);   // une tranche de profondeur est répartie dans toutes les briques : il faut tout le volume
         long a = LevelStart(m, slice);
         return (a, a + LevelBytes(m));
     }
@@ -181,6 +214,12 @@ public sealed class Gfx10Layout
     public long Addr(int m, int slice, int x, int y)
     {
         var p = _mips[m];
+        if (Is3D)
+        {
+            long pitch3 = CeilDiv(p.W, BlockW), rows3 = CeilDiv(p.H, BlockH);
+            long blk3 = (long)(slice / BlockD) * pitch3 * rows3 + (long)(y / BlockH) * pitch3 + x / BlockW;
+            return blk3 * BlockBytes + InBlock(x % BlockW, y % BlockH, slice % BlockD) * Bpe;
+        }
         long b = LevelStart(m, slice);
         if (p.Tail is { } t) return b + InBlock(x + t.x, y + t.y) * Bpe;
         long pitch = CeilDiv(p.W, BlockW);

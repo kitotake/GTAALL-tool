@@ -2,12 +2,12 @@ using GtaAll.Core.Formats;
 
 namespace GtaAll.Core.Formats;
 
-/// <summary>Conteneurs audio reconnus par signature. Le contenu des flux n'est pas décodé.</summary>
+/// <summary>Conteneurs audio reconnus par signature (inspection en ligne de commande). Le décodage et l'ouverture des AWC passent par <c>GtaAll.Audio.Awc</c>.</summary>
 public static class AudioInspector
 {
     public static InspectionResult Inspect(ReadOnlySpan<byte> h, long fileLength)
     {
-        var f = new List<HeaderField>(); var n = new List<string>();
+        var f = new List<HeaderField>(); var n = new List<string>(); bool isAwc = false;
         if (h.Length >= 12 && h[..4].SequenceEqual("RIFF"u8) && h.Slice(8, 4).SequenceEqual("WAVE"u8))
         {
             f.Add(new(0, 4, "signature", "RIFF/WAVE", Confidence.Confirmed));
@@ -35,7 +35,8 @@ public static class AudioInspector
         else if (h.Length >= 4 && (h[..4].SequenceEqual("ADAT"u8) || h[..4].SequenceEqual("TADA"u8)))
         {
             f.Add(new(0, 4, "signature", $"{(char)h[0]}{(char)h[1]}{(char)h[2]}{(char)h[3]} (AWC)", Confidence.Inferred));
-            n.Add("Signature AWC reconnue d'après les formats connus des jeux précédents ; la structure interne pour ce jeu n'est pas documentée ici et n'est pas analysée.");
+            n.Add("Signature AWC reconnue. Les AWC musique (flux Opus) s'ouvrent comme un dossier dans l'explorateur ; leur structure est déduite d'échantillons par des outils tiers et n'est pas confirmée par le code du jeu.");
+            isAwc = true;
         }
         else
         {
@@ -43,7 +44,7 @@ public static class AudioInspector
             n.Add("Conteneur audio non reconnu.");
         }
         f.Add(new(-1, 8, "taille du fichier", $"{fileLength}", Confidence.Confirmed));
-        n.Add("Seul l'en-tête est lu : aucun décodage ni lecture audio n'est fourni.");
+        if (!isAwc) n.Add("Seul l'en-tête est lu : aucun décodage ni lecture audio n'est fourni.");
         return new(f, n);
     }
 }
