@@ -29,11 +29,11 @@
         <StackPanel x:Name="Step2Panel" Visibility="Collapsed">
           <TextBlock TextWrapping="Wrap" Margin="0,0,0,12"
                      Text="GTAALL-tool est une visionneuse de ressources : elle explore les fichiers de votre propre copie du jeu, en lecture seule. Vos fichiers sources ne sont jamais modifiés."/>
-          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="1.  Ouvrez un dossier (ou glissez-le dans la fenêtre). Les archives ZIP, RPF9 et les magasins de textures TTPF s'ouvrent comme des dossiers."/>
-          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="2.  Filtrez par type ou par nom (avec ou sans les sous-dossiers) et sélectionnez un fichier : image, son, texte ou contenu hexadécimal s'affiche à droite."/>
+          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="1.  Ouvrez un dossier (ou glissez-le dans la fenêtre). Les archives ZIP, RPF7 non protégées, la récupération partielle RPF9 et les magasins de textures TTPF s'ouvrent comme des dossiers."/>
+          <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="2.  Filtrez par type ou par nom (avec ou sans les sous-dossiers) et sélectionnez un fichier : image, modèle 3D, son, texte ou contenu hexadécimal s'affiche à droite."/>
           <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="3.  Exportez un fichier, une sélection ou un dossier entier, tels quels ou convertis (DDS en PNG, OGG/Opus en WAV…)."/>
           <TextBlock Style="{StaticResource MutedText}" Margin="0,10,0,0"
-                     Text="Dans les archives RPF9, les noms de fichiers ne sont pas disponibles : la table des matières est chiffrée et GTAALL-tool n'essaie pas de la déchiffrer. Les entrées sont retrouvées d'après leurs données."/>
+                     Text="Les archives RPF7 protégées sont refusées sans déchiffrement. Pour RPF9, les noms de fichiers restent indisponibles : les entrées sont retrouvées par leurs données, sans déchiffrer la table des matières."/>
         </StackPanel>
 
         <!-- Étape 3 : cache et exports -->

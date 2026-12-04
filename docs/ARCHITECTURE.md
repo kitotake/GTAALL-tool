@@ -12,6 +12,7 @@
    GtaAll.BuiltIn  ◄── seule liste des modules livrés (racine de composition des modules)
         │
         ├── GtaAll.Images ───────────────┐
+        ├── GtaAll.Models    (OBJ, STL, PLY, glTF/GLB)
         ├── GtaAll.Archives  (ZIP, RPF9) │      chaque module ne dépend que de Core
         ├── GtaAll.Textures  (TTPF) ─────┼──►   (Images et Textures partagent GtaAll.Imaging)
         ├── GtaAll.Audio     (WAV/OGG/Opus)
@@ -27,11 +28,18 @@
 | `IResourceContainer` | Une source navigable vue comme un dossier : liste les enfants, énumère récursivement, ouvre un élément en lecture. Dossier, ZIP, RPF9, TTPF en sont des implémentations. Lecture seule, utilisable depuis plusieurs threads. |
 | `IContainerProvider` | Sait ouvrir certains éléments (`.zip`, `.rpf`, `.ttpf`…) comme des conteneurs. Reçoit un `ContainerOpenContext` (dossier de cache, progression, annulation). |
 | `IResourceHandler` | Sait **afficher** (`Preview` → un `PreviewContent`) et **convertir** (`ExportFormats` / `Export`) un type de fichier. |
-| `PreviewContent` | Résultat d'aperçu : `ImageContent`, `AudioContent`, `TextContent`, `HexContent`, `InfoContent`… Ouvert : un module peut en ajouter. |
+| `PreviewContent` | Résultat d'aperçu : `ImageContent`, `AudioContent`, `ModelContent`, `TextContent`, `HexContent`, `InfoContent`… Ouvert : un module peut en ajouter. |
 | `IResourceModule` | Un module = ses types connus (`KnownTypes`), ses fournisseurs de conteneurs et ses gestionnaires. Étend `IFormatModule` (reconnaissance de fichiers de l'outil en ligne de commande). |
 | `ResourceRegistry` | Réunit les modules. Lit les réglages **à chaque recherche** : activer ou désactiver un module prend effet sans redémarrage. |
 
 Idée centrale : **tout est un flux d'octets**. Une texture TTPF est exposée comme un `.dds` virtuel, une entrée RPF9 comme un fichier `.xml` ou `.dds`, une entrée ZIP comme elle-même. Les gestionnaires n'ont donc jamais besoin de savoir d'où vient un fichier : l'aperçu et la conversion DDS → PNG fonctionnent pareil dans un dossier, un ZIP, un RPF ou un TTPF.
+
+## Modèles 3D
+
+`MeshData` (Core, comme `RasterImage` et `PcmAudio`) : positions, normales, indices, parties colorées ; **validé à la construction** (indices dans les bornes, nombres finis, limites de taille) : un modèle corrompu est refusé avant tout rendu. `GtaAll.Models` contient les analyseurs et écrivains (OBJ, STL, PLY, glTF/GLB) et le gestionnaire. `ModelViewerViewModel` porte toute la mathématique de caméra (orbite, zoom, panoramique, ajustement au modèle et à la fenêtre, axe vertical Y ou Z, six vues standard) ; la vue WPF ne fait que convertir et dessiner. Point d'attention : `PerspectiveCamera.FieldOfView` de WPF est le champ **horizontal**.
+
+### Fichiers voisins (`SiblingFiles`)
+Un gestionnaire peut lire un fichier voisin de la ressource (le `.bin` d'un `.gltf`) via `PreviewRequest.ReadSibling` / `ExportRequest.ReadSibling`. Trois protections indépendantes : (1) `Normalize` refuse `..`, chemins absolus, lecteurs, schémas, caractères de contrôle, après décodage `%xx` ; (2) la résolution **parcourt la liste des éléments du conteneur** (jamais de concaténation de chemin) : un nom absent est « introuvable » ; (3) `FolderContainer` refuse lui aussi `..`. Un fichier voisin est borné à 256 Mo.
 
 ## Flux d'un aperçu
 

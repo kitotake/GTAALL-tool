@@ -18,6 +18,8 @@ static class T
     public sealed record ImageEntry(int w, int h, string sha1);
     public sealed record AudioEntry(int sr, int ch, int frames, string? @ref);
     public sealed record Manifest(Dictionary<string, ImageEntry> images, Dictionary<string, AudioEntry> audio);
+    public sealed record ModelEntry(int tris, double[] bmin, double[] bmax, double area, double? volume, int[]? color);
+    public static readonly Dictionary<string, ModelEntry> MM = JsonSerializer.Deserialize<Dictionary<string, ModelEntry>>(File.ReadAllText(Path.Combine(Data, "model_manifest.json")))!;
     public static readonly Manifest M = JsonSerializer.Deserialize<Manifest>(File.ReadAllText(Path.Combine(Data, "manifest.json")))!;
 
     public static string TempDir(string name)

@@ -23,6 +23,7 @@
   <Geometry x:Key="Icon.audio">M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z</Geometry>
   <Geometry x:Key="Icon.video">M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z</Geometry>
   <Geometry x:Key="Icon.text">M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z</Geometry>
+  <Geometry x:Key="Icon.model">M12 2L3 7v10l9 5 9-5V7l-9-5zm0 2.3l6.4 3.6L12 11.5 5.6 7.9 12 4.3zM5 9.6l6 3.4v7l-6-3.4v-7zm14 0v7l-6 3.4v-7l6-3.4z</Geometry>
   <Geometry x:Key="Icon.data">M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z</Geometry>
   <Geometry x:Key="Icon.archive">M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z</Geometry>
   <Geometry x:Key="Icon.play">M8 5v14l11-7z</Geometry>

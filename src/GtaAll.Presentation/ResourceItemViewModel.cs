@@ -30,6 +30,6 @@ public sealed class ResourceItemViewModel
     {
         ResourceCategory.Folder => "folder", ResourceCategory.Archive => "archive", ResourceCategory.Image => "image",
         ResourceCategory.Audio => "audio", ResourceCategory.Video => "video", ResourceCategory.Text => "text",
-        ResourceCategory.Data => "data", _ => "file"
+        ResourceCategory.Data => "data", ResourceCategory.Model => "model", _ => "file"
     };
 }

@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="..\GtaAll.Core\GtaAll.Core.csproj" />
     <ProjectReference Include="..\GtaAll.Images\GtaAll.Images.csproj" />
+    <ProjectReference Include="..\GtaAll.Models\GtaAll.Models.csproj" />
     <ProjectReference Include="..\GtaAll.Archives\GtaAll.Archives.csproj" />
     <ProjectReference Include="..\GtaAll.Textures\GtaAll.Textures.csproj" />
     <ProjectReference Include="..\GtaAll.Audio\GtaAll.Audio.csproj" />

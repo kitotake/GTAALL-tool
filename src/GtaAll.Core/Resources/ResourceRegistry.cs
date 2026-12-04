@@ -117,7 +117,7 @@ public sealed class ResourceRegistry
             ct.ThrowIfCancellationRequested();
             var handler = FindHandler(item, head);
             var result = handler != null
-                ? handler.Preview(new PreviewRequest(item, content, ct))
+                ? handler.Preview(new PreviewRequest(item, content, ct, SiblingFiles.CreateReader(container, item)))
                 : Fallback(item, content, head);
             ct.ThrowIfCancellationRequested();
             cache?.Put(key, result, result.EstimatedBytes);

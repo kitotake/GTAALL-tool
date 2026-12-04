@@ -1,5 +1,6 @@
 using GtaAll.Core.Media;
 using GtaAll.Core.Resources;
+using GtaAll.Core.Sources;
 using GtaAll.Presentation.Export;
 
 namespace GtaAll.Presentation;
@@ -15,6 +16,8 @@ public interface IDialogService
     bool Confirm(string title, string message);
     /// <summary>Affiche la fenêtre modale d'export en lot ; retourne quand elle est fermée.</summary>
     void ShowBatchExport(BatchExportViewModel viewModel);
+    /// <summary>Affiche le bilan d'un scan récursif des extensions d'un dossier.</summary>
+    void ShowScanReport(FileTypeScanReport report);
     void ShowSettings();
 }
 

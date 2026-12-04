@@ -6,6 +6,7 @@ using GtaAll.Core.Search;
 using GtaAll.Core.Appearance;
 using GtaAll.Core.Settings;
 using GtaAll.Core.Modules;
+using GtaAll.Core.Resources;
 using GtaAll.Textures.Decoding;
 using GtaAll.Textures.Decoding.BcPack;
 using GtaAll.Core.Sources;
@@ -38,6 +39,9 @@ long offPso = ms.Position; ms.Write(Zlib(pso)); Align();
 long offBig = ms.Position; ms.Write(Zlib(big.AsSpan(0, 65536).ToArray())); Align(); ms.Write(Zlib(big.AsSpan(65536).ToArray())); Align();
 var rpf = Path.Combine(src, "test.rpf"); File.WriteAllBytes(rpf, ms.ToArray());
 File.WriteAllBytes(Path.Combine(src, "other.rpf"), new byte[100]);
+var rpf7Header = new byte[33]; Rpf7Header.Magic.CopyTo(rpf7Header, 0);
+BitConverter.GetBytes(1u).CopyTo(rpf7Header, 4); BitConverter.GetBytes(1u).CopyTo(rpf7Header, 8);
+File.WriteAllBytes(Path.Combine(src, "test7.rpf"), rpf7Header);
 File.WriteAllBytes(Path.Combine(src, "clip.bik"), new byte[10]);
 
 // Inflater vs ZLibStream (niveaux variés)
@@ -50,10 +54,14 @@ foreach (var lvl in new[] { CompressionLevel.NoCompression, CompressionLevel.Fas
 
 var files = SourceScanner.Scan(src);
 Check(files.Count(f => f.Type == SourceType.Rpf9) == 1, "scan : 1 RPF9 reconnu");
-Check(files.Count(f => f.Type == SourceType.RpfOther) == 1, "scan : RPF non-RPF9 signalé");
+Check(files.Count(f => f.Type == SourceType.Rpf7) == 1, "scan : 1 RPF7 reconnu séparément");
+Check(files.Single(f => f.Type == SourceType.Rpf7).CanIndex, "scan : RPF7 à index lisible marqué indexable");
+Check(files.Count(f => f.Type == SourceType.RpfOther) == 1, "scan : RPF inconnu signalé");
 
 var hdrParsed = Rpf9Header.Parse(File.ReadAllBytes(rpf).AsSpan(0, 0x40), new FileInfo(rpf).Length);
 Check(hdrParsed.TocEnd == 0x1000 && hdrParsed.EntryCountHint == 3, "en-tête");
+var rpf7Parsed = Rpf7Header.Parse(rpf7Header, rpf7Header.Length);
+Check(rpf7Parsed.EntryCount == 1 && rpf7Parsed.CanReadIndex, "en-tête RPF7 : index ouvert borné et reconnu");
 
 var idx = Rpf9Indexer.Build(rpf, null, default);
 Check(idx.Entries.Count == 3, $"3 entrées (obtenu {idx.Entries.Count})");
@@ -82,15 +90,15 @@ var setPath = Path.Combine(tmp, "cfg", "settings.json");
 var store = new SettingsStore(setPath);
 var fresh = store.Load();
 Check(!fresh.FirstRunCompleted && fresh.IsEnabled(ModuleId.Rpf9), "premier démarrage : assistant requis, RPF9 activé");
-fresh.FirstRunCompleted = true; fresh.EnabledModules = new() { ModuleId.Rpf9, ModuleId.Models, ModuleId.Rpf9 }; fresh.WorkDirectory = Path.Combine(tmp, "w");
+fresh.FirstRunCompleted = true; fresh.EnabledModules = new() { ModuleId.Rpf9, (ModuleId)99, ModuleId.Rpf9 }; fresh.WorkDirectory = Path.Combine(tmp, "w");
 store.Save(fresh);
 var back = store.Load();
-Check(back.FirstRunCompleted && back.EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9 }), "préférences : aller-retour, module non implémenté et doublon retirés");
-Check(!back.IsEnabled(ModuleId.Models), "un module non implémenté n'est jamais activé");
+Check(back.FirstRunCompleted && back.EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9 }), "préférences : aller-retour, valeur de module inconnue et doublon retirés");
+Check(!back.IsEnabled(ModuleId.Models) && back.IsEnabled(ModuleId.Rpf9), "un module absent de la liste n'est pas activé");
 File.WriteAllText(setPath, "{ corrompu");
 Check(!store.Load().FirstRunCompleted, "fichier corrompu : valeurs par défaut");
-Check(ModuleCatalog.All.Count == 8 && ModuleCatalog.All.Count(m => m.Implemented) == 7 && !ModuleCatalog.Get(ModuleId.Models).Implemented, "catalogue : 8 modules, 7 implémentés (RPF9, TTPF, Audio, Vidéo, Texte/données, Images, ZIP), Modèles à venir");
-Check(ModuleCatalog.ForSourceType(SourceType.Rpf9) == ModuleId.Rpf9 && ModuleCatalog.ForSourceType(SourceType.Unknown) == null, "type de source -> module");
+Check(ModuleCatalog.All.Count == 8 && ModuleCatalog.All.All(m => m.Implemented) && ModuleCatalog.Get(ModuleId.Models).Name == "Modèles 3D", "catalogue : 8 modules, tous implémentés (RPF9, TTPF, Audio, Vidéo, Texte/données, Images, ZIP, Modèles 3D)");
+Check(ModuleCatalog.ForSourceType(SourceType.Rpf9) == ModuleId.Rpf9 && ModuleCatalog.ForSourceType(SourceType.Rpf7) == ModuleId.Rpf9 && ModuleCatalog.ForSourceType(SourceType.Unknown) == null, "types RPF7/RPF9 -> module d'archives");
 var inside = new AppSettings { WorkDirectory = Path.Combine(src, "cache") };
 Check(inside.WorkDirIsInside(src) && !back.WorkDirIsInside(src), "détection d'un dossier de travail dans les sources");
 Check(new AppSettings().EffectiveWorkDirectory.Contains("GTAALL-tool"), "dossier de travail par défaut");
@@ -151,7 +159,7 @@ File.WriteAllText(oldPath, "{\"Version\":1,\"FirstRunCompleted\":true,\"EnabledM
 var oldS = new SettingsStore(oldPath).Load();
 Check(oldS.FirstRunCompleted && oldS.Appearance.ThemeKey == "charcoal-teal" && oldS.Appearance.StyleKey == "standard", "ancien settings.json : préférences conservées, apparence par défaut");
 Check(oldS.Version == AppSettings.CurrentVersion && oldS.IsEnabled(ModuleId.Rpf9) && oldS.IsEnabled(ModuleId.Images) && oldS.IsEnabled(ModuleId.Zip) && oldS.IsEnabled(ModuleId.Audio),
-      "migration v1 -> v3 : modules de la visionneuse activés, RPF9 conservé");
+      "migration v1 -> v4 : modules de la visionneuse et 3D activés, RPF9 conservé");
 {
     var rs = new AppSettings(); for (int i = 0; i < 14; i++) rs.RememberPath("C:\\x\\" + i); rs.RememberPath("c:\\X\\3");
     Check(rs.RecentPaths.Count == AppSettings.MaxRecent && rs.RecentPaths[0] == "c:\\X\\3" && rs.RecentPaths.Count(p => p.Equals("C:\\x\\3", StringComparison.OrdinalIgnoreCase)) == 1, "récents : 10 au plus, sans doublon (casse ignorée), le plus récent en tête");
@@ -161,14 +169,17 @@ Check(oldS.Version == AppSettings.CurrentVersion && oldS.IsEnabled(ModuleId.Rpf9
     Check(bigCache.CacheBudgetMb == 4096 && bigCache.CacheBudgetBytes == 4096L << 20, "réglages : budget de cache borné");
 }
 File.WriteAllText(oldPath, "{\"Version\":3,\"FirstRunCompleted\":true,\"EnabledModules\":[0]}");
-Check(new SettingsStore(oldPath).Load().EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9 }), "v3 : choix de l'utilisateur respectés, pas de réactivation");
+var v3 = new SettingsStore(oldPath).Load();
+Check(v3.Version == AppSettings.CurrentVersion && v3.EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9, ModuleId.Models }), "migration v3 -> v4 : seul le module 3D est ajouté, les autres choix sont respectés");
+File.WriteAllText(oldPath, "{\"Version\":4,\"FirstRunCompleted\":true,\"EnabledModules\":[0]}");
+Check(new SettingsStore(oldPath).Load().EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9 }), "v4 : choix de l'utilisateur respectés, pas de réactivation");
 File.WriteAllText(oldPath, "{\"FirstRunCompleted\":true,\"Appearance\":{\"ThemeKey\":\"white\",\"StyleKey\":\"style-supprime\",\"AccentHex\":\"#4C8DF6\"}}");
 var oldS2 = new SettingsStore(oldPath).Load();
 Check(oldS2.Appearance.ThemeKey == "white" && oldS2.Appearance.StyleKey == "standard" && oldS2.Appearance.AccentHex == "#4C8DF6" && oldS2.StartupNotices.Count == 1, "style inconnu dans le fichier : repli Standard + message, thème et accent conservés");
 
 // Liste de modules invalide (valeur inconnue venant d'une version plus récente ou d'une édition manuelle, négative, doublon,
 // non implémentée, ou null) : le chargement ne doit jamais échouer ni perdre le reste des préférences.
-File.WriteAllText(oldPath, "{\"FirstRunCompleted\":true,\"EnabledModules\":[0,99,-5,0,4],\"WorkDirectory\":\"C:\\\\w\"}");
+File.WriteAllText(oldPath, "{\"FirstRunCompleted\":true,\"EnabledModules\":[0,99,-5,0,40],\"WorkDirectory\":\"C:\\\\w\"}");
 bool modulesRobust;
 try { var badMods = new SettingsStore(oldPath).Load(); modulesRobust = badMods.FirstRunCompleted && badMods.WorkDirectory == "C:\\w" && badMods.EnabledModules.SequenceEqual(new[] { ModuleId.Rpf9 }); }
 catch (Exception) { modulesRobust = false; }
@@ -301,7 +312,12 @@ try { System.Globalization.CultureInfo.CurrentCulture = new System.Globalization
     Check(FileInspector.Inspect(new SourceFile("x", "x", 0, SourceType.Rpf9, "")) == null, "RPF9 non traité par FileInspector");
 }
 
-Check(!ModuleCatalog.Get(ModuleId.Models).Implemented, "Modèles : non implémenté, donc non activable");
+{
+    // Tous les modules du catalogue sont implémentés : l'invariant « un module non implémenté n'est jamais activé » est vérifié avec un prédicat simulé.
+    var keptModules = AppSettings.SanitizeModules(new[] { ModuleId.Rpf9, ModuleId.Models, ModuleId.Rpf9, (ModuleId)99, (ModuleId)(-5) }, id => id != ModuleId.Models);
+    Check(keptModules.SequenceEqual(new[] { ModuleId.Rpf9 }), "module non implémenté, valeur inconnue (99, -5) et doublon : tous retirés, un seul RPF9 conservé");
+    Check(AppSettings.SanitizeModules(new[] { ModuleId.Models, ModuleId.Zip }, _ => true).SequenceEqual(new[] { ModuleId.Models, ModuleId.Zip }), "modules implémentés : ordre et contenu conservés");
+}
 
 System.Globalization.CultureInfo.CurrentCulture = savedCulture;
 
@@ -361,6 +377,22 @@ System.Globalization.CultureInfo.CurrentCulture = savedCulture;
     Check(SourceScanner.Scan(dscan, default, reg).Count == 1, "scanner : n'expose que les formats des modules enregistrés");
     var empty = new ModuleRegistry();
     Check(SourceScanner.Scan(dscan, default, empty).Count == 0, "scanner : registre vide -> aucun fichier reconnu");
+    var allTypes = Path.Combine(tmp, "all-types"); Directory.CreateDirectory(Path.Combine(allTypes, "nested"));
+    File.WriteAllBytes(Path.Combine(allTypes, "one.png"), new byte[5]);
+    File.WriteAllBytes(Path.Combine(allTypes, "two.PNG"), new byte[7]);
+    File.WriteAllBytes(Path.Combine(allTypes, "model.ydr"), new byte[3]);
+    File.WriteAllText(Path.Combine(allTypes, "nested", "README"), "x");
+    var scanReport = SourceScanner.ScanAllTypes(allTypes, new ResourceRegistry());
+    Check(scanReport.TotalFiles == 4 && scanReport.TotalBytes == 16 && scanReport.Types.Count == 3, "scanner global : compte tous les fichiers, inconnus et sous-dossiers compris");
+    Check(scanReport.Types.Single(t => t.Extension == ".png").Count == 2
+          && scanReport.Types.Single(t => t.Extension == ".ydr").Availability == "Non pris en charge"
+          && scanReport.Types.Single(t => t.Extension == "(sans extension)").Count == 1,
+        "scanner global : regroupe les extensions sans tenir compte de la casse et signale les formats non pris en charge");
+    using var canceledScan = new CancellationTokenSource(); canceledScan.Cancel();
+    bool scanCanceled = false;
+    try { SourceScanner.ScanAllTypes(allTypes, new ResourceRegistry(), canceledScan.Token); }
+    catch (OperationCanceledException) { scanCanceled = true; }
+    Check(scanCanceled, "scanner global : l'annulation est respectée");
     Check(FileInspector.Inspect(new SourceFile("x", "x", 0, SourceType.Video, ""), empty) == null, "inspecteur : sans module -> null");
 
     var logDir = Path.Combine(tmp, "logs"); var fl = new GtaAll.Core.Logging.FileLog(logDir);

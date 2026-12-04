@@ -81,8 +81,9 @@ public sealed record ExportFormat(string Id, string Label, string Extension)
     public bool IsRaw => Id == RawId;
 }
 
-public sealed record PreviewRequest(ResourceItem Item, Stream Content, CancellationToken Ct);
-public sealed record ExportRequest(ResourceItem Item, Stream Content, ExportFormat Format, Stream Destination, CancellationToken Ct);
+/// <param name="ReadSibling">Lecture d'un fichier voisin par référence relative (null si absent) ; lève <see cref="InvalidDataException"/> si la référence est dangereuse. Null quand le contexte n'en offre pas.</param>
+public sealed record PreviewRequest(ResourceItem Item, Stream Content, CancellationToken Ct, Func<string, byte[]?>? ReadSibling = null);
+public sealed record ExportRequest(ResourceItem Item, Stream Content, ExportFormat Format, Stream Destination, CancellationToken Ct, Func<string, byte[]?>? ReadSibling = null);
 
 /// <summary>Sait afficher (aperçu) et convertir (export) un ou plusieurs types de ressources.</summary>
 public interface IResourceHandler
@@ -123,6 +124,12 @@ public sealed record ImageContent(RasterImage Image, IReadOnlyList<PropertyEntry
 public sealed record AudioContent(PcmAudio Audio, IReadOnlyList<PropertyEntry> Properties) : PreviewContent(Properties)
 {
     public override long EstimatedBytes => Audio.ByteCount + 256;
+}
+
+/// <summary>Modèle 3D. <paramref name="ZUp"/> : l'axe vertical probable est Z (STL, PLY) plutôt que Y (glTF, OBJ) ; l'utilisateur peut le changer.</summary>
+public sealed record ModelContent(MeshData Mesh, bool ZUp, IReadOnlyList<PropertyEntry> Properties) : PreviewContent(Properties)
+{
+    public override long EstimatedBytes => Mesh.ByteCount + 512;
 }
 
 public sealed record TextContent(string Text, string Syntax, bool Truncated, IReadOnlyList<PropertyEntry> Properties) : PreviewContent(Properties)

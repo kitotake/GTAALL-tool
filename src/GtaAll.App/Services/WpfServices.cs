@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using GtaAll.App.Views;
+using GtaAll.Core.Sources;
 using GtaAll.Presentation;
 using GtaAll.Presentation.Export;
 using Microsoft.Win32;
@@ -48,6 +49,8 @@ public sealed class WpfDialogService : IDialogService
                        : MessageBox.Show(Owner, message, title, MessageBoxButton.YesNo, MessageBoxImage.Question)) == MessageBoxResult.Yes;
 
     public void ShowBatchExport(BatchExportViewModel viewModel) => new BatchExportWindow(viewModel) { Owner = Owner }.ShowDialog();
+
+    public void ShowScanReport(FileTypeScanReport report) => new FileScanReportWindow(report) { Owner = Owner }.ShowDialog();
 
     public void ShowSettings()
     {

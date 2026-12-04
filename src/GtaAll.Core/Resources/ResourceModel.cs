@@ -1,7 +1,7 @@
 namespace GtaAll.Core.Resources;
 
 /// <summary>Grande famille d'une ressource : sert aux icônes, aux filtres de l'explorateur et à l'export en lot.</summary>
-public enum ResourceCategory { Folder, Archive, Image, Audio, Video, Text, Data, Other }
+public enum ResourceCategory { Folder, Archive, Image, Audio, Video, Text, Data, Other, Model }
 
 /// <summary>Type de fichier connu d'un module : extension (avec point, minuscules), libellé court et famille.</summary>
 public sealed record ResourceTypeInfo(string Extension, string Label, ResourceCategory Category);

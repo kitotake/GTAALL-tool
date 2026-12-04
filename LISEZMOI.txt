@@ -6,6 +6,11 @@ DEMARRAGE RAPIDE (Windows 10/11)
   3. Projet de demarrage : GtaAll.App   ->   F5.
   Ou :  dotnet build GtaAllTool.sln   puis   dotnet run --project src/GtaAll.App
 
+SI VOUS AVEZ COPIE CETTE VERSION PAR-DESSUS UN ANCIEN DEPOT
+  Lancer UNE FOIS, a la racine :   .\nettoyer-ancienne-version.ps1
+  (une copie par-dessus laisse les fichiers deplaces ou supprimes -> erreur CS0104 'ImageFiles' ambigu).
+  Si PowerShell refuse :  Set-ExecutionPolicy -Scope Process Bypass
+
 TESTS (sans WPF, partout)
   dotnet run --project tests/GtaAll.Core.SmokeTests
   dotnet run -c Release --project tests/GtaAll.Viewer.Tests

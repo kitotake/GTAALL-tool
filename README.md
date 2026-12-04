@@ -1,6 +1,6 @@
 # GTAALL-tool
 
-**Visionneuse de ressources** (C# / .NET 10 / WPF) pour explorer, afficher et exporter les fichiers d'**une copie du jeu que vous possédez**, en **lecture seule**. Un seul logiciel, plusieurs modules indépendants : images, audio, archives ZIP et RPF9, magasins de textures TTPF, texte et données.
+**Visionneuse de ressources** (C# / .NET 10 / WPF) pour explorer, afficher et exporter les fichiers d'**une copie du jeu que vous possédez**, en **lecture seule**. Un seul logiciel, plusieurs modules indépendants : images, modèles 3D, audio, archives ZIP, RPF7 et RPF9, magasins de textures TTPF, texte et données.
 
 > Les sources ne sont jamais modifiées. Aucune dépendance Python, aucun lanceur d'outils tiers.
 
@@ -13,17 +13,20 @@ Prérequis : **Visual Studio 2022 17.14+** ou Visual Studio 2026 (charge de trav
 
 En ligne de commande : `dotnet build GtaAllTool.sln` puis `dotnet run --project src/GtaAll.App`.
 
+> **Mise à jour depuis une version antérieure du dépôt** : si vous copiez cette version *par-dessus* l'ancienne, lancez une fois `.\nettoyer-ancienne-version.ps1` à la racine. Des fichiers ont été déplacés (`BcDecoder.cs` et `ImageFiles.cs` vers `GtaAll.Imaging`) ou remplacés (`TextureViewerWindow`) ; leurs anciennes copies, si elles restent, provoquent l'erreur `CS0104 'ImageFiles' est une référence ambiguë`.
+
 Tests (multiplateforme, ne demandent pas WPF) :
 ```
-dotnet run --project tests/GtaAll.Core.SmokeTests              # noyau : 234 vérifications
-dotnet run -c Release --project tests/GtaAll.Viewer.Tests      # visionneuse : 439 vérifications
+dotnet run --project tests/GtaAll.Core.SmokeTests
+dotnet run -c Release --project tests/GtaAll.Viewer.Tests
 ```
 
 ## Utiliser
 
-- **Ouvrir** : bouton « Dossier » / « Fichier », menu « Récents », ou **glisser-déposer** dans la fenêtre. Les archives **ZIP**, **RPF9** et les magasins **TTPF** s'ouvrent comme des dossiers (dans l'arbre à gauche ou par double-clic dans la liste). Les ZIP imbriqués fonctionnent.
+- **Ouvrir** : bouton « Dossier » / « Fichier », menu « Récents », ou **glisser-déposer** dans la fenêtre. Les archives **ZIP**, les **RPF7 non protégées**, la récupération partielle des **RPF9** et les magasins **TTPF** s'ouvrent comme des dossiers (dans l'arbre à gauche ou par double-clic dans la liste). Les ZIP imbriqués fonctionnent.
 - **Filtrer** : champ de recherche (nom, type, détail), puces par famille (Images, Audio, Archives, Texte et données, Vidéo, Autres), case « Sous-dossiers » pour chercher récursivement. Tri par colonne.
-- **Afficher** : sélectionner un fichier. Image (zoom à la molette, déplacement par glisser, canaux R/V/B/Alpha, fond damier/sombre/clair), son (lecture, pause, déplacement sur la forme d'onde, boucle, volume), texte/XML/JSON mis en forme, vue hexadécimale pour le reste. Panneau « Informations » à droite.
+- **Afficher** : sélectionner un fichier. Image (zoom à la molette, déplacement par glisser, canaux R/V/B/Alpha, fond damier/sombre/clair), son (lecture, pause, déplacement sur la forme d'onde, boucle, volume), modèle 3D (tourner, déplacer, zoomer, vues standard, ombrage lisse ou à facettes, parties masquables), texte/XML/JSON mis en forme, vue hexadécimale pour le reste. Panneau « Informations » à droite.
+- **Scanner** : le bouton « Scanner » compte récursivement les fichiers et leurs extensions depuis le dossier racine ouvert, y compris les extensions inconnues. Le rapport indique les types reconnus et les formats non pris en charge ; les contenus internes des archives ne sont pas inclus.
 - **Exporter** : « Exporter » (sélection) ou « Tout exporter » (tout ce qui est affiché, dossier ou résultats de recherche). Choix par famille : original, ou converti (images → PNG/BMP/TGA, OGG/Opus → WAV). Option arborescence, politique de conflit (renommer / ignorer / écraser), progression, annulation, liste des échecs.
 
 | Raccourci | Action |
@@ -39,9 +42,11 @@ dotnet run -c Release --project tests/GtaAll.Viewer.Tests      # visionneuse : 4
 | Module | Ce qui est géré | Limites connues |
 |---|---|---|
 | **Images** | PNG (tous types, 1 à 16 bits, entrelacé), DDS (BC1, BC2, BC3, BC4, BC5, BC6H, BC7, RGBA/BGRA, 565, luminance, alpha, 16 bits), BMP, TGA ; JPEG, GIF, TIFF, ICO, WebP via le décodeur Windows (WIC). Export PNG/BMP/TGA | BC6H : aperçu 8 bits tonemappé (le DDS d'origine reste intact) ; DDS cube/volume/tableau : première face seulement ; mip 0 uniquement ; BMP compressé en RLE refusé |
+| **Modèles 3D** | OBJ (faces à n côtés, indices négatifs, groupes), STL (binaire et ASCII), PLY (ASCII, binaire LE/BE), glTF 2.0 (GLB, .gltf à tampon intégré **ou avec ses .bin voisins**, hiérarchie de nœuds, couleur de matériau). Conversion entre OBJ, STL, PLY et GLB | Géométrie seulement : ni textures, ni animations, ni peaux ; tampons externes lus **uniquement** dans le même dossier ou la même archive (références relatives strictes : `..`, chemin absolu, lecteur et schéma refusés), textures non lues ; Draco/meshopt refusés ; polygones concaves triangulés en éventail ; au-delà de 2 millions de triangles, aperçu refusé (conversion possible) ; **formats de modèles propres au jeu : non gérés** |
+| **Images** | PNG (tous types, 1 à 16 bits, entrelacé), DDS (BC1, BC2, BC3, BC4, BC5, BC6H, BC7, RGBA/BGRA, 565, luminance, alpha, 16 bits), BMP, TGA ; JPEG, GIF, TIFF, ICO, WebP via le décodeur Windows (WIC). Export PNG/BMP/TGA | BC6H : aperçu 8 bits tonemappé (le DDS d'origine reste intact) ; DDS cube/volume/tableau : première face seulement ; mip 0 uniquement ; BMP compressé en RLE refusé |
 | **Audio** | WAV (PCM 8/16/24/32 bits, flottant, A-law, µ-law), OGG Vorbis, Opus (mono/stéréo). Export WAV 16 bits | Opus multicanal (mappage ≠ 0) refusé ; AWC reconnu par en-tête seulement, **pas de lecture** ; audio décodé en mémoire (plafond 256 Mo) |
 | **Archives ZIP** | Arborescence, sous-dossiers, ZIP imbriqués, ZIP64 ; entrées > 64 Mo lues en flux | Entrées chiffrées non gérées (message d'erreur) ; chemins `..` ignorés |
-| **Archives RPF9** | Indexation par repérage des flux zlib (index mis en cache sur disque), aperçu, export brut | **Noms d'origine indisponibles** (table des matières chiffrée, aucun déchiffrement tenté) ; autres versions de RPF refusées explicitement |
+| **Archives RPF7 / RPF9** | RPF7 non protégées : arborescence, entrées stockées ou Deflate, export brut ; RPF9 : récupération partielle par flux zlib (index mis en cache), aperçu et export brut | RPF7 avec index protégé ou entrée chiffrée refusée (aucun déchiffrement) ; noms d'origine RPF9 indisponibles ; les ressources RAGE ne sont pas encore prévisualisées en 3D |
 | **Textures TTPF** | Chaque texture = un `.dds` virtuel : BC1 à BC7 (dont BC6H), RGBA8, BGRA8, R8, RG8, R16, R16F, RGBA16, RGBA16F ; cubes (DDS cubemap à 6 faces) ; tableaux (tranche 0 à l'aperçu, toutes les tranches à l'export en lot) | **BCPack BC1 décodé de façon approchée** (signalé « rendu approché » ; flux douteux refusés) ; tables exactes extraites du jeu non distribuées et uniquement chargeables à l'exécution via `GTAALL_BCPACK_TABLES_DIR`. **Volumes 3D** à une mip (éléments de 2 ou 8 octets, export DDS Texture3D). Restent en grisé avec la cause précise, jamais affichés faux : BCPack BC3/BC4/BC5/BC6H/BC7 (pas encore portés, voir `docs/BCPACK-ETAT-DE-L-ART.md`) et les autres volumes. Voir `docs/TEXTURES-NON-DECODABLES.md` |
 | **Texte et données** | Texte (encodage détecté), XML et JSON indentés (DTD refusée), PSO/RBF reconnus par signature | Aperçu limité à 1 Mo ; PSO/RBF en hexadécimal (pas d'analyse de structure) |
 | **Vidéo** | En-tête Bink 1/2 | Pas de lecture |
@@ -63,6 +68,7 @@ Mesures réalisées par les tests (machine de développement, Linux) : PNG 3000�
 | Noyau, Imaging, Images, Archives, Textures, Audio, Vidéo, Données, BuiltIn, **Presentation** (ViewModels) | **Compilés et testés** (Windows, SDK .NET 10.0.404) ; build Release sans avertissement, tests Smoke et Viewer réussis |
 | Décodeurs PNG/DDS/BMP/TGA | Comparés pixel à pixel (PNG, BMP, TGA, DDS non compressés : identiques) ou avec tolérance (DXT1/3/5 : écart max 8, moyen < 0,8) à des **fichiers de référence produits par des outils indépendants** (Pillow). 240 fichiers d'image corrompus au hasard : uniquement des erreurs prévues, jamais de plantage |
 | Décodeurs audio | WAV, Vorbis, Opus comparés à libsndfile / libvorbis / libopus (WAV : écart ≤ 2 ; Vorbis et Opus : écart relatif < 2 %). 75 fichiers corrompus au hasard : erreurs prévues uniquement |
+| Modèles 3D | Analyseurs comparés à **trimesh** sur 38 fichiers de référence (triangles, bornes, surface, volume), cas limites écrits à la main (quadrilatères, indices négatifs, PLY gros-boutiste, STL binaire commençant par « solid », échelle négative), 360 fichiers corrompus au hasard et données hostiles (en-têtes annonçant des milliards d'éléments, glTF cyclique) : refus clairs, jamais de plantage. Les **24 fichiers écrits par GTAALL-tool sont relus par trimesh** ; les GLB écrits passent le **validateur officiel glTF du Khronos** sans erreur ni avertissement. Mathématique de caméra (distance, regard, axes Y/Z, bornes, panoramique, ajustement tenant compte du champ horizontal de WPF) testée |
 | Conteneurs, export, cache | ZIP (imbriqué, chemin d'évasion, entrée de 70 Mo), RPF9 et TTPF **synthétiques**, export en lot (conflits, annulation, chemins hostiles, fichiers illisibles), cache LRU : testés |
 | ViewModels | Explorateur (arbre, liste, filtres, tri, recherche récursive, historique, archives, erreurs), aperçu (annulation, sélections rapides), lecteur audio, visionneuse d'image, boîte d'export : testés avec un faux thread d'interface et de faux services. Ces tests ont révélé **plusieurs défauts réels**, corrigés (sélection de l'arbre, ouverture d'archive lancée deux fois, chargement concurrent de l'arbre, liste périmée pendant l'ouverture d'une archive, annulation d'export) |
 | Extensibilité | Un module d'exemple complet (nouveau type, visualiseur, conversion) s'intègre sans toucher au noyau : testé |
@@ -95,8 +101,11 @@ Voir [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). En bref : un noyau (`GtaAll
 **Ajouter un module** : voir [`docs/AJOUTER-UN-MODULE.md`](docs/AJOUTER-UN-MODULE.md) (squelette complet, testé).
 
 ## Limites
-- Noms de fichiers RPF9 indisponibles : la table des matières est chiffrée, aucun déchiffrement n'est tenté. Les ressources RAGE ne sont pas réassemblées ; l'export est brut.
+- RPF7 : les index protégés et les entrées chiffrées ne sont pas déchiffrés. RPF9 : noms d'origine indisponibles, car la table des matières n'est pas déchiffrée. Les modèles RAGE (.ydr/.ydd/.yft) ne sont pas encore prévisualisés en 3D.
 - Indexeur RPF9 monothread, performances sur de grosses archives réelles inconnues.
+- Modèles 3D : formats ouverts uniquement ; les formats de modèles du jeu n'ont pas de spécification vérifiée dans ce projet et ne sont pas gérés.
+- Aperçu d'un `.gltf` à tampons externes : le résultat est mis en cache sur le nom, la taille et le chemin du `.gltf` ; si seul un `.bin` change, vider le cache (barre d'état).
+- La vue 3D (`Viewport3D`) n'a jamais été affichée ; sa logique (caméra, parties, ombrage) est testée, son rendu ne l'est pas.
 - Formats d'après des notes communautaires (GTA6-Asset-Info, GPL-3.0), non confirmées par le code du jeu.
 - Les aperçus sont décodés en mémoire : un fichier démesuré est refusé avec un message plutôt que de saturer la mémoire.
 

@@ -24,6 +24,7 @@ public sealed class PreviewViewModelFactory
         var f = new PreviewViewModelFactory();
         f.Register<ImageContent>(c => new ImageViewerViewModel(c.Image));
         f.Register<AudioContent>(c => new AudioPlayerViewModel(c.Audio, s.Audio, s.AutoPlayAudio()));
+        f.Register<ModelContent>(c => new ModelViewerViewModel(c));
         f.Register<TextContent>(c => new TextViewerViewModel(c));
         f.Register<HexContent>(c => new HexViewerViewModel(c));
         f.Register<InfoContent>(c => new InfoViewModel(c.Message, c.IsError));

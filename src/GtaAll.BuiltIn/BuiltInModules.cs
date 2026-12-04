@@ -3,6 +3,7 @@ using GtaAll.Core.Modules;
 using GtaAll.Core.Resources;
 using GtaAll.Archives;
 using GtaAll.Images;
+using GtaAll.Models;
 
 namespace GtaAll.BuiltIn;
 
@@ -15,6 +16,7 @@ public static class BuiltInModules
     public static IReadOnlyList<IResourceModule> Create(IEnumerable<IExtraImageDecoder>? extraImageDecoders = null) => new IResourceModule[]
     {
         new ImagesModule(extraImageDecoders),
+        new ModelsModule(),
         new Rpf9Module(),
         new ZipModule(),
         new TtpfModule(),

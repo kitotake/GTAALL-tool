@@ -1,0 +1,285 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Text;
+using GtaAll.Core.Formats;
+using GtaAll.Core.Resources;
+
+namespace GtaAll.Archives;
+
+public sealed class Rpf7Container : IResourceContainer
+{
+    private const int MaxNameLength = 1024;
+    private const int MaxDepth = 64;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    private readonly string _path;
+    private readonly Dictionary<string, List<ResourceItem>> _children = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Rpf7File> _files = new(StringComparer.OrdinalIgnoreCase);
+
+    public Rpf7Container(string path, CancellationToken ct = default)
+    {
+        _path = Path.GetFullPath(path);
+        using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var headerBytes = new byte[Rpf7Header.Size];
+        ReadExactly(stream, headerBytes, ct);
+        var header = Rpf7Header.Parse(headerBytes, stream.Length);
+        if (!header.CanReadIndex)
+            throw new NotSupportedException($"L'index de cette archive RPF7 est protégé (tag 0x{header.Encryption:X8}); GTAALL ne le déchiffre pas.");
+
+        int tableSize = checked((int)header.EntryCount * 16);
+        var table = new byte[tableSize];
+        var names = new byte[checked((int)header.NamesSize)];
+        stream.Position = Rpf7Header.Size;
+        ReadExactly(stream, table, ct);
+        ReadExactly(stream, names, ct);
+
+        var records = ReadRecords(table, names, ct);
+        BuildTree(records, stream, header.IndexEnd, ct);
+
+        Id = $"rpf7:{_path}|{stream.Length}|{File.GetLastWriteTimeUtc(_path).Ticks}";
+        DisplayName = Path.GetFileName(_path);
+        SourceDirectory = Path.GetDirectoryName(_path);
+        int protectedFiles = _files.Values.Count(file => file.IsEncrypted);
+        Notice = protectedFiles == 0
+            ? "Archive RPF7 ouverte en lecture seule. Les ressources RAGE sont exportées dans leur forme native."
+            : $"{protectedFiles:N0} entrée(s) chiffrée(s) ne peuvent pas être lues; aucun déchiffrement n'est tenté.";
+    }
+
+    public string Id { get; }
+    public string DisplayName { get; }
+    public string? SourceDirectory { get; }
+    public string? Notice { get; }
+
+    public IReadOnlyList<ResourceItem> GetChildren(string folderPath) =>
+        _children.TryGetValue(folderPath.Trim('/'), out var children) ? children : Array.Empty<ResourceItem>();
+
+    public IEnumerable<ResourceItem> EnumerateFiles(string folderPath, CancellationToken ct = default)
+    {
+        var pending = new Stack<string>();
+        pending.Push(folderPath.Trim('/'));
+        while (pending.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var child in GetChildren(pending.Pop()))
+            {
+                if (child.IsFolder) pending.Push(child.Path);
+                else yield return child;
+            }
+        }
+    }
+
+    public Stream OpenRead(ResourceItem item)
+    {
+        if (item.IsFolder || !_files.TryGetValue(item.Path, out var file) || !ReferenceEquals(item.Tag, file))
+            throw new FileNotFoundException("Entrée absente de l'archive.", item.Path);
+        if (file.IsEncrypted)
+            throw new NotSupportedException("Cette entrée RPF7 est chiffrée; GTAALL ne la déchiffre pas.");
+
+        var range = new RangeStream(_path, file.Offset, file.StoredSize);
+        if (file.Compression == Rpf7Compression.Deflate)
+            return new LimitedReadStream(new DeflateStream(range, CompressionMode.Decompress), file.Size);
+        return range;
+    }
+
+    public void Dispose() { }
+
+    private static Rpf7Record[] ReadRecords(byte[] table, byte[] names, CancellationToken ct)
+    {
+        var records = new Rpf7Record[table.Length / 16];
+        for (int i = 0; i < records.Length; i++)
+        {
+            if ((i & 0xFFF) == 0) ct.ThrowIfCancellationRequested();
+            int offset = i * 16;
+            uint a = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(offset, 4));
+            uint b = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(offset + 4, 4));
+            uint c = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(offset + 8, 4));
+            uint d = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(offset + 12, 4));
+            bool isDirectory = b == 0x7FFFFF00;
+            uint nameOffset = isDirectory ? a : a & 0xFFFF;
+            string name = ReadName(names, nameOffset);
+            records[i] = new Rpf7Record(name, c, d, ((ulong)b << 32) | a, isDirectory, !isDirectory && (b & 0x80000000) != 0);
+        }
+        if (!records[0].IsDirectory) throw new InvalidDataException("La racine de l'index RPF7 n'est pas un dossier.");
+        return records;
+    }
+
+    private void BuildTree(Rpf7Record[] records, FileStream stream, long indexEnd, CancellationToken ct)
+    {
+        _children[""] = new List<ResourceItem>();
+        var visited = new bool[records.Length];
+        visited[0] = true;
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<(int Index, string Path, int Depth)>();
+        pending.Push((0, "", 0));
+
+        while (pending.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (parentIndex, parentPath, depth) = pending.Pop();
+            if (depth > MaxDepth) throw new InvalidDataException("Arborescence RPF7 trop profonde.");
+            var parent = records[parentIndex];
+            long end = (long)parent.C + parent.D;
+            if (end > records.Length) throw new InvalidDataException("Plage d'enfants RPF7 hors de l'index.");
+
+            for (long child = parent.C; child < end; child++)
+            {
+                if ((child & 0xFFF) == 0) ct.ThrowIfCancellationRequested();
+                int index = (int)child;
+                if (visited[index]) throw new InvalidDataException("Cycle ou entrée partagée dans l'index RPF7.");
+                visited[index] = true;
+                var record = records[index];
+                if (record.Name.Contains('/') || record.Name.Contains('\\'))
+                    throw new InvalidDataException("Nom RPF7 contenant un séparateur de chemin.");
+
+                string path = parentPath.Length == 0 ? record.Name : parentPath + "/" + record.Name;
+                ValidatePath(path);
+                if (!paths.Add(path)) throw new InvalidDataException("Chemins RPF7 en doublon ou ambigus.");
+
+                if (record.IsDirectory)
+                {
+                    var folder = new ResourceItem(record.Name, path, true);
+                    AddChild(parentPath, folder);
+                    _children.Add(path, new List<ResourceItem>());
+                    pending.Push((index, path, depth + 1));
+                    continue;
+                }
+
+                var file = CreateFile(record, stream, indexEnd);
+                var item = new ResourceItem(record.Name, path, false)
+                {
+                    Size = file.Size,
+                    PackedSize = file.StoredSize,
+                    Detail = $"{file.Compression} · offset 0x{file.Offset:X}",
+                    Unavailable = file.IsEncrypted ? "Entrée protégée; aucun déchiffrement n'est tenté." : null,
+                    Tag = file
+                };
+                _files.Add(path, file);
+                AddChild(parentPath, item);
+            }
+        }
+
+        if (visited.Any(value => !value)) throw new InvalidDataException("L'index RPF7 contient des entrées inaccessibles.");
+    }
+
+    private static Rpf7File CreateFile(Rpf7Record record, FileStream stream, long indexEnd)
+    {
+        long packedSize = (long)((record.Packed >> 16) & 0xFFFFFFUL);
+        long sector = (long)((record.Packed >> 40) & (record.IsResource ? 0x7FFFFFUL : 0xFFFFFFUL));
+        long offset = checked(sector * 512);
+
+        if (record.IsResource)
+        {
+            long storedSize = packedSize;
+            if (packedSize == 0xFFFFFF)
+            {
+                ValidateRange(offset, 16, stream.Length, indexEnd);
+                var resourceHeader = new byte[16];
+                stream.Position = offset;
+                stream.ReadExactly(resourceHeader);
+                storedSize = (long)resourceHeader[7] | ((long)resourceHeader[14] << 8)
+                    | ((long)resourceHeader[5] << 16) | ((long)resourceHeader[2] << 24);
+            }
+            ValidateRange(offset, storedSize, stream.Length, indexEnd);
+            return new Rpf7File(offset, storedSize, storedSize, Rpf7Compression.Resource, false);
+        }
+
+        if (record.D > 1) throw new InvalidDataException("Drapeau de protection RPF7 inconnu.");
+        long size = record.C;
+        long stored = packedSize == 0 ? size : packedSize;
+        ValidateRange(offset, stored, stream.Length, indexEnd);
+        return new Rpf7File(offset, stored, size, packedSize == 0 ? Rpf7Compression.Stored : Rpf7Compression.Deflate, record.D == 1);
+    }
+
+    private static string ReadName(byte[] names, uint offset)
+    {
+        if (offset >= names.Length) throw new InvalidDataException("Décalage de nom RPF7 hors de la table.");
+        int start = (int)offset;
+        int remaining = Math.Min(names.Length - start, MaxNameLength + 1);
+        int terminator = names.AsSpan(start, remaining).IndexOf((byte)0);
+        if (terminator < 0 || terminator > MaxNameLength)
+            throw new InvalidDataException("Nom RPF7 non terminé ou trop long.");
+        try { return StrictUtf8.GetString(names, start, terminator); }
+        catch (DecoderFallbackException ex) { throw new InvalidDataException("Nom RPF7 UTF-8 invalide.", ex); }
+    }
+
+    private static void ValidatePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Length > 4096 || path.StartsWith('/'))
+            throw new InvalidDataException("Chemin RPF7 vide, absolu ou trop long.");
+        foreach (string segment in path.Split('/'))
+        {
+            if (segment.Length == 0 || segment is "." or ".." || segment.Length > 255 || segment.EndsWith('.') || segment.EndsWith(' ')
+                || segment.Any(c => c < 32 || "<>:\"|?*".Contains(c)))
+                throw new InvalidDataException("Chemin RPF7 invalide : " + path);
+            string device = segment.Split('.')[0].ToUpperInvariant();
+            if (device is "CON" or "PRN" or "AUX" or "NUL"
+                || (device.Length == 4 && (device.StartsWith("COM") || device.StartsWith("LPT")) && device[3] is >= '1' and <= '9'))
+                throw new InvalidDataException("Nom de périphérique Windows interdit dans l'index RPF7.");
+        }
+    }
+
+    private static void ValidateRange(long offset, long length, long fileLength, long indexEnd)
+    {
+        if (length < 0 || offset > fileLength || length > fileLength - offset
+            || (length > 0 && offset < indexEnd))
+            throw new InvalidDataException("Entrée RPF7 hors du fichier ou chevauchant l'index.");
+    }
+
+    private static void ReadExactly(Stream stream, byte[] buffer, CancellationToken ct)
+    {
+        int offset = 0;
+        while (offset < buffer.Length)
+        {
+            ct.ThrowIfCancellationRequested();
+            int read = stream.Read(buffer, offset, Math.Min(64 * 1024, buffer.Length - offset));
+            if (read == 0) throw new EndOfStreamException("Index RPF7 tronqué.");
+            offset += read;
+        }
+    }
+
+    private void AddChild(string parent, ResourceItem item)
+    {
+        if (!_children.TryGetValue(parent, out var children))
+            throw new InvalidDataException("Dossier parent RPF7 absent.");
+        children.Add(item);
+    }
+
+    private sealed record Rpf7Record(string Name, uint C, uint D, ulong Packed, bool IsDirectory, bool IsResource);
+    private sealed record Rpf7File(long Offset, long StoredSize, long Size, Rpf7Compression Compression, bool IsEncrypted);
+    private enum Rpf7Compression { Stored, Deflate, Resource }
+
+    private sealed class LimitedReadStream : Stream
+    {
+        private readonly Stream _inner;
+        private long _remaining;
+
+        public LimitedReadStream(Stream inner, long length) { _inner = inner; _remaining = length; }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_remaining == 0) return 0;
+            int read = _inner.Read(buffer, offset, (int)Math.Min(count, _remaining));
+            _remaining -= read;
+            return read;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (_remaining == 0 || buffer.Length == 0) return 0;
+            int read = _inner.Read(buffer[..(int)Math.Min(buffer.Length, _remaining)]);
+            _remaining -= read;
+            return read;
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { if (disposing) _inner.Dispose(); base.Dispose(disposing); }
+    }
+}

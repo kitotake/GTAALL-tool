@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using GtaAll.Core.Media;
 using GtaAll.Core.Resources;
+using GtaAll.Core.Sources;
 using GtaAll.Presentation;
 using GtaAll.Presentation.Export;
 using GtaAll.BuiltIn;
@@ -68,7 +69,7 @@ sealed class FakeAudioFactory : IAudioOutputFactory
 
 sealed class FakeDialogs : IDialogService
 {
-    public string? NextFolder, NextFile; public readonly List<string> Errors = new(); public BatchExportViewModel? LastBatch; public int SettingsShown;
+    public string? NextFolder, NextFile; public readonly List<string> Errors = new(); public BatchExportViewModel? LastBatch; public FileTypeScanReport? LastScanReport; public int SettingsShown;
     public Action<BatchExportViewModel>? OnBatch;
     public string? PickFolder(string title, string? initial) => NextFolder;
     public string? PickFile(string title, string filter) => NextFile;
@@ -76,6 +77,7 @@ sealed class FakeDialogs : IDialogService
     public void ShowError(string title, string message) => Errors.Add(message);
     public bool Confirm(string title, string message) => true;
     public void ShowBatchExport(BatchExportViewModel vm) { LastBatch = vm; OnBatch?.Invoke(vm); }
+    public void ShowScanReport(FileTypeScanReport report) => LastScanReport = report;
     public void ShowSettings() => SettingsShown++;
 }
 

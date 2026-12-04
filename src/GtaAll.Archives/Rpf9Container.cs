@@ -79,10 +79,15 @@ public sealed class Rpf9ContainerProvider : IContainerProvider
     public IResourceContainer Open(IResourceContainer parent, ResourceItem item, ContainerOpenContext ctx)
     {
         var path = ctx.GetPhysicalPath(parent, item);
+        ctx.Progress?.Report(new OperationProgress(null, $"Ouverture de {item.Name}…"));
         var head = new byte[4];
         using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-            if (s.Read(head, 0, 4) < 4 || !Rpf9Header.HasMagic(head))
-                throw new InvalidDataException("Ce RPF n'est pas au format RPF9 : seules les archives RPF9 sont prises en charge.");
+            if (s.Read(head, 0, 4) < 4)
+                throw new InvalidDataException("Archive RPF tronquée ou illisible.");
+
+        if (Rpf7Header.HasMagic(head)) return new Rpf7Container(path, ctx.Ct);
+        if (!Rpf9Header.HasMagic(head))
+            throw new InvalidDataException("Version RPF non prise en charge : seules les archives RPF7 et RPF9 sont reconnues.");
 
         var fi = new FileInfo(path);
         var idx = IndexCache.TryLoad(ctx.CacheDirectory, path);

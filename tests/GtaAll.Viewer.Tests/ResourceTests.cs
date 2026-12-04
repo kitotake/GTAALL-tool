@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Buffers.Binary;
+using System.Text;
 using GtaAll.Archives;
 using GtaAll.BuiltIn;
 using GtaAll.Core.Formats;
@@ -27,6 +29,60 @@ static class ResourceTests
 {
     static ResourceRegistry NewRegistry(Func<ModuleId, bool>? enabled = null) { var r = new ResourceRegistry(enabled); BuiltInModules.RegisterAll(r); return r; }
 
+    static string BuildRpf7(string path, uint encryption = 0, string compressedName = "text.txt")
+    {
+        byte[] text = Encoding.UTF8.GetBytes("RPF7 compressed entry");
+        byte[] raw = Encoding.UTF8.GetBytes("stored entry");
+        byte[] locked = Encoding.UTF8.GetBytes("protected entry");
+        byte[] compressed;
+        using (var buffer = new MemoryStream())
+        {
+            using (var deflate = new DeflateStream(buffer, CompressionLevel.Optimal, true)) deflate.Write(text);
+            compressed = buffer.ToArray();
+        }
+
+        byte[] names = Encoding.UTF8.GetBytes($"root\0{compressedName}\0raw.bin\0locked.bin\0");
+        uint compressedNameOffset = (uint)Encoding.UTF8.GetByteCount("root\0");
+        uint rawNameOffset = compressedNameOffset + (uint)Encoding.UTF8.GetByteCount(compressedName) + 1;
+        uint lockedNameOffset = rawNameOffset + (uint)Encoding.UTF8.GetByteCount("raw.bin") + 1;
+        var header = new byte[Rpf7Header.Size];
+        Rpf7Header.Magic.CopyTo(header, 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(8), (uint)names.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(12), encryption);
+
+        var table = new byte[4 * 16];
+        void WriteRecord(int index, ulong packed, uint size, uint flags)
+        {
+            var record = table.AsSpan(index * 16, 16);
+            BinaryPrimitives.WriteUInt32LittleEndian(record, (uint)packed);
+            BinaryPrimitives.WriteUInt32LittleEndian(record[4..], (uint)(packed >> 32));
+            BinaryPrimitives.WriteUInt32LittleEndian(record[8..], size);
+            BinaryPrimitives.WriteUInt32LittleEndian(record[12..], flags);
+        }
+        static ulong Packed(uint nameOffset, int storedSize, int sector) =>
+            nameOffset | ((ulong)(uint)storedSize << 16) | ((ulong)(uint)sector << 40);
+
+        WriteRecord(0, 0x7FFFFF00UL << 32, 1, 3);
+        WriteRecord(1, Packed(compressedNameOffset, compressed.Length, 1), (uint)text.Length, 0);
+        WriteRecord(2, Packed(rawNameOffset, 0, 2), (uint)raw.Length, 0);
+        WriteRecord(3, Packed(lockedNameOffset, locked.Length, 3), (uint)locked.Length, 1);
+
+        using var archive = new MemoryStream();
+        archive.Write(header);
+        archive.Write(table);
+        archive.Write(names);
+        archive.SetLength(1536 + compressed.Length + raw.Length + locked.Length);
+        archive.Position = 512;
+        archive.Write(compressed);
+        archive.Position = 1024;
+        archive.Write(raw);
+        archive.Position = 1536;
+        archive.Write(locked);
+        File.WriteAllBytes(path, archive.ToArray());
+        return path;
+    }
+
     public static void Run()
     {
         var tree = Tree.Build();
@@ -34,7 +90,7 @@ static class ResourceTests
         var cacheDir = Path.Combine(tree.Root, "..", "cache_" + Guid.NewGuid().ToString("N")[..6]);
 
         // ---------------- registre ----------------
-        Check(reg.Modules.Count == 7, "registre : 7 modules livrés");
+        Check(reg.Modules.Count == 8, "registre : 8 modules livrés");
         var png = new ResourceItem("x.png", "x.png", false); reg.Classify(png);
         var unk = new ResourceItem("x.zzz", "x.zzz", false); reg.Classify(unk);
         var zip = new ResourceItem("x.zip", "x.zip", false); reg.Classify(zip);
@@ -135,6 +191,43 @@ static class ResourceTests
         var notRpf = folder.GetChildren("").First(k => k.Name == "notrpf9.rpf");
         bool notRpfErr = false; try { reg.FindContainerProvider(notRpf)!.Open(folder, notRpf, ctx); } catch (InvalidDataException ex) { notRpfErr = ex.Message.Contains("RPF9"); }
         Check(notRpfErr, "RPF non-RPF9 : refus explicite");
+
+        // ---------------- RPF7 ----------------
+        var rpf7Path = BuildRpf7(Path.Combine(tree.Root, "open.rpf"));
+        var rpf7Item = folder.GetChildren("").Single(item => item.Name == "open.rpf");
+        Check(new GtaAll.Core.Formats.Rpf9Module().Classify(rpf7Path, ".rpf").Type == GtaAll.Core.Sources.SourceType.Rpf7,
+            "RPF7 : signature classée séparément de RPF9");
+        using var rpf7 = reg.FindContainerProvider(rpf7Item)!.Open(folder, rpf7Item, ctx);
+        var rpf7Items = rpf7.GetChildren("");
+        Check(rpf7Items.Count == 3 && rpf7Items[0].Name == "text.txt" && rpf7Items[1].Name == "raw.bin",
+            "RPF7 : index ouvert et fichiers listés dans l'ordre");
+        using (var stream = rpf7.OpenRead(rpf7Items[0]))
+            Check(Encoding.UTF8.GetString(StreamUtil.ReadAll(stream, 1 << 20)) == "RPF7 compressed entry",
+                "RPF7 : entrée Deflate décompressée dans sa taille déclarée");
+        using (var stream = rpf7.OpenRead(rpf7Items[1]))
+            Check(Encoding.UTF8.GetString(StreamUtil.ReadAll(stream, 1 << 20)) == "stored entry",
+                "RPF7 : entrée stockée lue sans modification");
+        Check(rpf7Items[2].Unavailable?.Contains("protégée") == true, "RPF7 : entrée chiffrée signalée");
+        bool encryptedEntryRefused = false;
+        try { rpf7.OpenRead(rpf7Items[2]); } catch (NotSupportedException) { encryptedEntryRefused = true; }
+        Check(encryptedEntryRefused, "RPF7 : entrée chiffrée refusée sans déchiffrement");
+
+        var protectedPath = BuildRpf7(Path.Combine(tree.Root, "protected.rpf"), 0x0FEFFFFF);
+        var protectedItem = folder.GetChildren("").Single(item => item.Name == "protected.rpf");
+        var protectedClass = new GtaAll.Core.Formats.Rpf9Module().Classify(protectedPath, ".rpf");
+        Check(protectedClass.Type == GtaAll.Core.Sources.SourceType.RpfOther && protectedClass.Status.Contains("protégé"),
+            "RPF7 : index protégé clairement classé comme non indexable");
+        bool protectedIndexRefused = false;
+        try { reg.FindContainerProvider(protectedItem)!.Open(folder, protectedItem, ctx); }
+        catch (NotSupportedException ex) { protectedIndexRefused = ex.Message.Contains("protégé"); }
+        Check(protectedIndexRefused, "RPF7 : index protégé refusé avec un message explicite");
+
+        var traversalPath = BuildRpf7(Path.Combine(tree.Root, "traversal.rpf"), compressedName: "../evil.txt");
+        var traversalItem = folder.GetChildren("").Single(item => item.Name == "traversal.rpf");
+        bool traversalRefused = false;
+        try { reg.FindContainerProvider(traversalItem)!.Open(folder, traversalItem, ctx); }
+        catch (InvalidDataException) { traversalRefused = true; }
+        Check(traversalRefused, "RPF7 : chemin d'évasion refusé");
 
         // ---------------- TTPF ----------------
         var ttItem = folder.GetChildren("").First(k => k.Name == "synth.ttpf");
@@ -270,7 +363,7 @@ static class ResourceTests
 
     sealed class DupModule : IResourceModule
     {
-        public ModuleId Id => ModuleId.Models;
+        public ModuleId Id => (ModuleId)1001;
         public IReadOnlyCollection<string> Extensions => new[] { ".zip" };
         public IReadOnlyList<ResourceTypeInfo> KnownTypes => new[] { new ResourceTypeInfo(".zip", "dup", ResourceCategory.Archive) };
         public GtaAll.Core.Modules.SourceClassification Classify(string path, string extension) => new(GtaAll.Core.Sources.SourceType.Unknown, "");

@@ -13,6 +13,7 @@ public sealed record FilterOption(string Label, Func<ResourceCategory, bool> Acc
         All,
         new FilterOption("Images", c => c == ResourceCategory.Image),
         new FilterOption("Audio", c => c == ResourceCategory.Audio),
+        new FilterOption("3D", c => c == ResourceCategory.Model),
         new FilterOption("Archives", c => c == ResourceCategory.Archive),
         new FilterOption("Texte et données", c => c is ResourceCategory.Text or ResourceCategory.Data),
         new FilterOption("Vidéo", c => c == ResourceCategory.Video),
@@ -66,8 +67,12 @@ public sealed class ExplorerViewModel : ObservableObject, IDisposable
     public ObservableCollection<NavigationNode> Roots { get; } = new();
     public IReadOnlyList<FilterOption> Filters => FilterOption.Defaults;
 
-    public NavigationNode? Current { get => _current; private set { if (Set(ref _current, value)) { Raise(nameof(CurrentPath)); Raise(nameof(HasLocation)); UpdateNavCommands(); } } }
+    public NavigationNode? Current { get => _current; private set { if (Set(ref _current, value)) { Raise(nameof(CurrentPath)); Raise(nameof(HasLocation)); Raise(nameof(ScanRootPath)); UpdateNavCommands(); } } }
     public string CurrentPath => Current?.DisplayPath ?? "";
+    public string? ScanRootPath =>
+        Current?.Ancestors().FirstOrDefault(node => node.Kind == NodeKind.FolderRoot)?.Container is FolderContainer folder
+            ? folder.RootPath
+            : null;
     public bool HasLocation => Current != null;
     public IReadOnlyList<ResourceItemViewModel> Items { get => _items; private set => Set(ref _items, value); }
     public IReadOnlyList<ResourceItemViewModel> SelectedItems => _selected;
@@ -98,12 +103,20 @@ public sealed class ExplorerViewModel : ObservableObject, IDisposable
     public FilterOption SelectedFilter
     {
         get => _filter;
-        set { if (Set(ref _filter, value ?? FilterOption.All)) _ = ScheduleApplyAsync(0); }
+        set
+        {
+            if (!Set(ref _filter, value ?? FilterOption.All)) return;
+            Raise(nameof(EmptyMessage));
+            _ = ScheduleApplyAsync(0);
+        }
     }
 
     public string SortKey => _sortKey;
     public bool SortDescending => _sortDescending;
     public bool IsFiltering => SearchText.Trim().Length > 0 || !ReferenceEquals(SelectedFilter, FilterOption.All);
+    public string EmptyMessage => SelectedFilter.Label == "3D"
+        ? "Aucun modèle pris en charge ici. Seuls OBJ, STL, PLY, glTF et GLB sont lus ; les formats propriétaires GTA ne le sont pas."
+        : "Rien à afficher ici (dossier vide ou aucun résultat pour ce filtre).";
 
     public System.Windows.Input.ICommand GoUpCommand { get; }
     public System.Windows.Input.ICommand GoBackCommand { get; }

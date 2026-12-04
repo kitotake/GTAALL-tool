@@ -1,0 +1,110 @@
+using GtaAll.Core.Formats;
+using GtaAll.Core.Media;
+using GtaAll.Core.Modules;
+using GtaAll.Core.Resources;
+using GtaAll.Core.Settings;
+using GtaAll.Core.Sources;
+
+namespace GtaAll.Models;
+
+/// <summary>Point d'entrée de lecture et d'écriture pour OBJ, STL, PLY et glTF/GLB.</summary>
+public static class ModelFormats
+{
+    public static readonly IReadOnlyList<string> Extensions = new[] { ".obj", ".stl", ".ply", ".gltf", ".glb" };
+    private const long MaxFile = 256L << 20;
+
+    internal static ParseResult Parse(byte[] data, string extension, Func<string, byte[]?>? readSibling = null)
+    {
+        extension = extension.ToLowerInvariant();
+        if (GltfFormat.IsGlb(data) || extension is ".glb" or ".gltf") return GltfFormat.Parse(data, readSibling);
+        if (extension == ".obj") return ObjFormat.Parse(data);
+        if (extension == ".stl") return StlFormat.Parse(data);
+        if (extension == ".ply" || data.AsSpan().StartsWith("ply"u8)) return PlyFormat.Parse(data);
+        throw new InvalidDataException("Format de modèle 3D non reconnu.");
+    }
+
+    /// <summary>Écrit un maillage dans le format demandé (« obj », « stl », « ply », « glb »).</summary>
+    public static void Write(MeshData mesh, string formatId, Stream destination)
+    {
+        switch (formatId)
+        {
+            case "obj": ObjFormat.Write(mesh, destination); break;
+            case "stl": StlFormat.Write(mesh, destination); break;
+            case "ply": PlyFormat.Write(mesh, destination); break;
+            case "glb": GltfFormat.WriteGlb(mesh, destination); break;
+            default: throw new NotSupportedException($"Format d'export 3D « {formatId} » inconnu.");
+        }
+    }
+
+    /// <summary>Lit un modèle (pour les tests et les outils) : maillage, nom du format et axe vertical probable.</summary>
+    public static (MeshData Mesh, string Format, bool ZUp) Read(byte[] data, string extension, Func<string, byte[]?>? readSibling = null)
+    {
+        var r = Parse(data, extension, readSibling);
+        return (r.Mesh, r.FormatDetail, r.ZUp);
+    }
+
+    internal static long MaxFileBytes => MaxFile;
+}
+
+/// <summary>Aperçu 3D et conversion OBJ ⇄ STL ⇄ PLY ⇄ GLB.</summary>
+public sealed class ModelHandler : IResourceHandler
+{
+    public ModuleId Module => ModuleId.Models;
+    public string Name => "Modèles 3D";
+
+    public bool CanHandle(ResourceItem item, ReadOnlySpan<byte> head) =>
+        ModelFormats.Extensions.Contains(item.Extension) || GltfFormat.IsGlb(head) || head.StartsWith("ply\n"u8) || head.StartsWith("ply\r"u8);
+
+    public PreviewContent Preview(PreviewRequest r)
+    {
+        var data = StreamUtil.ReadAll(r.Content, ModelFormats.MaxFileBytes);
+        var res = ModelFormats.Parse(data, r.Item.Extension, r.ReadSibling);
+        var m = res.Mesh;
+        var props = new List<PropertyEntry>
+        {
+            new("Format", res.FormatDetail),
+            new("Sommets", m.VertexCount.ToString("N0")),
+            new("Triangles", m.TriangleCount.ToString("N0")),
+            new("Normales", m.HasNormals ? "fournies par le fichier" : "calculées (lissées)"),
+            new("Parties", m.Parts.Count.ToString()),
+            new("Dimensions", $"{m.Size[0]:0.###} × {m.Size[1]:0.###} × {m.Size[2]:0.###} (unités du modèle)"),
+            new("Surface", $"{m.SurfaceArea():0.###}"),
+            new("Volume (si le modèle est fermé)", $"{Math.Abs(m.SignedVolume()):0.###}")
+        };
+        if (res.Note != null) props.Add(new("Remarque", res.Note));
+        if (m.TriangleCount > MeshLimits.MaxPreviewTriangles)
+            return new InfoContent($"Modèle trop lourd pour l'aperçu 3D ({m.TriangleCount:N0} triangles, limite {MeshLimits.MaxPreviewTriangles:N0}). La conversion et l'export restent possibles.", props);
+        return new ModelContent(m.WithNormals(), res.ZUp, props);
+    }
+
+    public IReadOnlyList<ExportFormat> ExportFormats(ResourceItem item) => new ExportFormat[]
+    {
+        new("obj", "OBJ (Wavefront)", "obj"), new("stl", "STL (binaire)", "stl"), new("ply", "PLY (binaire)", "ply"), new("glb", "glTF binaire (GLB)", "glb")
+    }.Where(f => !item.Extension.Equals("." + f.Extension, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+    public void Export(ExportRequest r)
+    {
+        var data = StreamUtil.ReadAll(r.Content, ModelFormats.MaxFileBytes);
+        var res = ModelFormats.Parse(data, r.Item.Extension, r.ReadSibling);
+        r.Ct.ThrowIfCancellationRequested();
+        ModelFormats.Write(res.Mesh, r.Format.Id, r.Destination);
+    }
+}
+
+/// <summary>Module Modèles 3D : formats ouverts et documentés uniquement. Les formats de modèles propres au jeu ne sont pas gérés.</summary>
+public sealed class ModelsModule : IResourceModule
+{
+    private static readonly IResourceHandler[] HandlerList = { new ModelHandler() };
+    public ModuleId Id => ModuleId.Models;
+    public string DisplayName => "Modèles 3D";
+    public IReadOnlyCollection<string> Extensions => ModelFormats.Extensions.ToArray();
+    public IReadOnlyList<ResourceTypeInfo> KnownTypes { get; } = new[]
+    {
+        new ResourceTypeInfo(".obj", "OBJ", ResourceCategory.Model), new ResourceTypeInfo(".stl", "STL", ResourceCategory.Model),
+        new ResourceTypeInfo(".ply", "PLY", ResourceCategory.Model), new ResourceTypeInfo(".gltf", "glTF", ResourceCategory.Model),
+        new ResourceTypeInfo(".glb", "GLB", ResourceCategory.Model)
+    };
+    public IReadOnlyList<IResourceHandler> Handlers => HandlerList;
+    public SourceClassification Classify(string path, string extension) => new(SourceType.Model, "Modèle 3D : aperçu et conversion disponibles");
+    public InspectionResult? Inspect(SourceFile file) => null;
+}

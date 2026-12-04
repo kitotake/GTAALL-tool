@@ -6,7 +6,7 @@ namespace GtaAll.Core.Settings;
 
 public sealed class AppSettings
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
     public int Version { get; set; } = CurrentVersion;
     public bool FirstRunCompleted { get; set; }
     public List<ModuleId> EnabledModules { get; set; } = DefaultModules();
@@ -85,19 +85,25 @@ public sealed class AppSettings
     /// Retire les modules inconnus ou non implémentés ; garantit une liste sans doublons. Ne lève jamais d'exception :
     /// un fichier écrit par une version plus récente ou édité à la main peut contenir une valeur hors énumération ou null.
     /// </summary>
+    /// <summary>
+    /// Nettoie une liste de modules activés : valeurs inconnues (fichier modifié à la main, version plus récente), doublons et modules non
+    /// implémentés sont retirés. Le prédicat est un paramètre pour que cet invariant reste testable même quand tous les modules sont implémentés.
+    /// </summary>
+    public static List<ModuleId> SanitizeModules(IEnumerable<ModuleId> modules, Func<ModuleId, bool> isImplemented) =>
+        modules.Where(m => Enum.IsDefined(m)).Distinct().Where(isImplemented).ToList();
+
     public void Normalize()
     {
         EnabledModules = EnabledModules == null
             ? DefaultModules()   // liste absente : valeur par défaut (une liste vide, elle, est respectée)
-            : EnabledModules.Where(m => Enum.IsDefined(m)).Distinct().Where(m => ModuleCatalog.Get(m).Implemented).ToList();
-        // Migration : avant la version 3, seuls des modules d'inspection existaient. Les modules ajoutés depuis (visionneuse complète)
-        // sont activés une fois, sans toucher aux choix déjà faits pour les autres.
+            : SanitizeModules(EnabledModules, m => ModuleCatalog.Get(m).Implemented);
+        // Migrations : les modules ajoutés depuis sont activés une seule fois, sans toucher aux autres choix de l'utilisateur.
+        //  v3 : visionneuse complète (Images, ZIP, Audio, Données, Textures) ; v4 : modèles 3D.
         if (Version < 3)
-        {
             foreach (var m in new[] { ModuleId.Images, ModuleId.Zip, ModuleId.Audio, ModuleId.Structured, ModuleId.Ttpf })
                 if (ModuleCatalog.Get(m).Implemented && !EnabledModules.Contains(m)) EnabledModules.Add(m);
-            Version = CurrentVersion;
-        }
+        if (Version < 4 && ModuleCatalog.Get(ModuleId.Models).Implemented && !EnabledModules.Contains(ModuleId.Models)) EnabledModules.Add(ModuleId.Models);
+        Version = CurrentVersion;
         RecentPaths = (RecentPaths ?? new()).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxRecent).ToList();
         CacheBudgetMb = Math.Clamp(CacheBudgetMb == 0 ? 256 : CacheBudgetMb, 16, 4096);
         Appearance ??= new AppearanceSettings();

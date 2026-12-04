@@ -43,7 +43,7 @@ public sealed class BatchExporter
                     var head = StreamUtil.ReadHead(seekable, ResourceRegistry.HeadSize);
                     var handler = _registry.FindHandler(item, head)
                         ?? throw new NotSupportedException($"Aucun module ne sait convertir {item.Name}.");
-                    handler.Export(new ExportRequest(item, seekable, format, dst, ct));
+                    handler.Export(new ExportRequest(item, seekable, format, dst, ct, SiblingFiles.CreateReader(container, item)));
                 }
             }
             File.Move(part, destinationFile, true);

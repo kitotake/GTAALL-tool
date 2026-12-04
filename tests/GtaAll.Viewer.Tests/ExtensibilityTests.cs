@@ -12,6 +12,9 @@ using static T;
 // Il vit hors des projets livrés et n'utilise que Core (+ Presentation pour son visualiseur) : c'est le squelette d'un nouveau module.
 
 /// <summary>1. Un nouveau type de contenu d'aperçu : le noyau et l'explorateur n'en savent rien.</summary>
+/// <summary>Identifiant fictif : ce module d'exemple n'appartient pas au catalogue du produit.</summary>
+static class ExampleId { public static readonly ModuleId Value = (ModuleId)1000; }
+
 sealed record NoteContent(IReadOnlyDictionary<string, string> Fields, IReadOnlyList<PropertyEntry> Properties) : PreviewContent(Properties)
 {
     public override long EstimatedBytes => 512 + Fields.Sum(f => (long)(f.Key.Length + f.Value.Length) * 2);
@@ -23,7 +26,7 @@ sealed class NoteViewModel { public NoteViewModel(NoteContent c) { Rows = c.Fiel
 /// <summary>3. Le gestionnaire : reconnaît, affiche, convertit.</summary>
 sealed class NoteHandler : IResourceHandler
 {
-    public ModuleId Module => ModuleId.Models;   // un identifiant du catalogue ; un vrai module ajoute le sien à ModuleId
+    public ModuleId Module => ExampleId.Value;   // un vrai module ajoute son identifiant à ModuleId (à la fin)
     public string Name => "Notes";
     public bool CanHandle(ResourceItem item, ReadOnlySpan<byte> head) => item.Extension == ".note";
 
@@ -47,7 +50,7 @@ sealed class NoteHandler : IResourceHandler
 /// <summary>4. Le module : déclare ses types et ses gestionnaires. Rien d'autre à modifier dans le logiciel (sinon l'enregistrer dans BuiltInModules.Create).</summary>
 sealed class NoteModule : IResourceModule
 {
-    public ModuleId Id => ModuleId.Models;
+    public ModuleId Id => ExampleId.Value;
     public IReadOnlyCollection<string> Extensions => new[] { ".note" };
     public IReadOnlyList<ResourceTypeInfo> KnownTypes => new[] { new ResourceTypeInfo(".note", "Note", ResourceCategory.Data) };
     public IReadOnlyList<IResourceHandler> Handlers => new IResourceHandler[] { new NoteHandler() };
@@ -99,7 +102,7 @@ static class ExtensibilityTests
         Check(item2.TypeLabel == "NOTE" && host2.Viewer is TextViewerViewModel, "sans le module : repli sur l'aperçu texte, rien ne casse");
 
         // un module peut être désactivé à chaud
-        bool enabled = true; var reg3 = new ResourceRegistry(id => id != ModuleId.Models || enabled); BuiltInModules.RegisterAll(reg3); reg3.Register(new NoteModule());
+        bool enabled = true; var reg3 = new ResourceRegistry(id => id != ExampleId.Value || enabled); BuiltInModules.RegisterAll(reg3); reg3.Register(new NoteModule());
         var probe = new ResourceItem("b.note", "b.note", false); reg3.Classify(probe);
         Check(probe.TypeLabel == "Note", "module activé : reconnu");
         enabled = false; var probe2 = new ResourceItem("b.note", "b.note", false); reg3.Classify(probe2);

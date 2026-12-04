@@ -67,6 +67,8 @@ static class PresentationTests
         Check(await PumpContext.Until(() => ex.Items.All(i => i.Category == ResourceCategory.Image) && ex.Items.Count == 4), "filtre Images : 4 images");
         ex.SelectedFilter = ex.Filters.First(f => f.Label == "Audio");
         Check(await PumpContext.Until(() => ex.Items.Count == 0) && ex.IsEmpty, "filtre Audio dans un dossier d'images : liste vide");
+        ex.SelectedFilter = ex.Filters.First(f => f.Label == "3D");
+        Check(ex.EmptyMessage.Contains("formats propriétaires GTA") && ex.EmptyMessage.Contains("OBJ"), "filtre 3D vide : explique les formats pris en charge et les limites GTA");
         ex.SelectedFilter = FilterOption.All;
         await Settled(ex, () => ex.Items.Count == 4);
 
@@ -185,6 +187,12 @@ static class PresentationTests
         Check(pv.IsIdle && pv.Viewer == null, "principal : aperçu au repos au démarrage");
         await main.OpenPathsAsync(new[] { env.Tree.Root });
         await Settled(ex);
+        main.ScanProjectCommand.Execute(null);
+        Check(await PumpContext.Until(() => env.Dialogs.LastScanReport != null), "scan global : le rapport de types s'affiche après le scan");
+        Check(env.Dialogs.LastScanReport!.RootPath == Path.GetFullPath(env.Tree.Root)
+              && env.Dialogs.LastScanReport.Types.Any(t => t.Extension == ".png" && t.Availability != "Non pris en charge")
+              && env.Dialogs.LastScanReport.ScopeNote.Contains("archives"),
+            "scan global : analyse la racine ouverte, reconnaît les formats connus et annonce la limite des archives");
         await ex.OpenItemAsync(env.Item(ex, "img")); await Settled(ex, () => ex.Current?.Name == "img" && ex.Items.Count == 4);
 
         // image

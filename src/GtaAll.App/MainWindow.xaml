@@ -23,6 +23,7 @@
     <!-- Une visionneuse par type de contenu : un nouveau module ajoute ici son gabarit -->
     <DataTemplate DataType="{x:Type vm:ImageViewerViewModel}"><views:ImageViewerView/></DataTemplate>
     <DataTemplate DataType="{x:Type vm:AudioPlayerViewModel}"><views:AudioPlayerView/></DataTemplate>
+    <DataTemplate DataType="{x:Type vm:ModelViewerViewModel}"><views:ModelViewerView/></DataTemplate>
     <DataTemplate DataType="{x:Type vm:TextViewerViewModel}"><views:TextViewerView/></DataTemplate>
     <DataTemplate DataType="{x:Type vm:HexViewerViewModel}"><views:HexViewerView/></DataTemplate>
     <DataTemplate DataType="{x:Type vm:InfoViewModel}"><views:InfoView/></DataTemplate>
@@ -59,6 +60,10 @@
             <StackPanel Orientation="Horizontal"><Path Style="{StaticResource IconPath}" Data="{StaticResource Icon.archive}"/><TextBlock Text="Fichier" Margin="7,0,0,0"/></StackPanel>
           </Button>
           <Button x:Name="RecentButton" Style="{StaticResource ToolButton}" Click="Recent_Click" Content="Récents ▾" ToolTip="Derniers éléments ouverts"/>
+          <Button Style="{StaticResource ToolButton}" Command="{Binding ScanProjectCommand}"
+                  ToolTip="Compter toutes les extensions du dossier racine ouvert (le contenu des archives n'est pas inclus)">
+            <StackPanel Orientation="Horizontal"><Path Style="{StaticResource IconPath}" Data="{StaticResource Icon.search}"/><TextBlock Text="Scanner" Margin="7,0,0,0"/></StackPanel>
+          </Button>
           <Rectangle Style="{StaticResource ToolSeparator}"/>
           <Button Style="{StaticResource ToolButton}" Command="{Binding Explorer.GoBackCommand}" ToolTip="Précédent (Alt+←)"><Path Style="{StaticResource IconPath}" Data="{StaticResource Icon.back}"/></Button>
           <Button Style="{StaticResource ToolButton}" Command="{Binding Explorer.GoForwardCommand}" ToolTip="Suivant (Alt+→)"><Path Style="{StaticResource IconPath}" Data="{StaticResource Icon.forward}"/></Button>
@@ -199,7 +204,7 @@
 
             <!-- Dossier vide / aucun résultat -->
             <TextBlock Style="{StaticResource MutedText}" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
-                       Visibility="{Binding Explorer.IsEmpty, Converter={StaticResource BoolToVis}}" Text="Rien à afficher ici (dossier vide ou aucun résultat pour ce filtre)."/>
+                       Visibility="{Binding Explorer.IsEmpty, Converter={StaticResource BoolToVis}}" Text="{Binding Explorer.EmptyMessage}"/>
             <TextBlock Style="{StaticResource MutedText}" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" FontSize="15"
                        Visibility="{Binding Explorer.HasLocation, Converter={StaticResource InvBoolToVis}}"
                        Text="Ouvrez un dossier ou une archive pour commencer."/>
@@ -267,6 +272,12 @@
           <Button Style="{StaticResource ToolButton}" Command="{Binding ClearCacheCommand}" ToolTip="Vider le cache d'aperçus" Padding="6,3" Margin="6,0,0,0">
             <Path Style="{StaticResource IconPath}" Data="{StaticResource Icon.delete}" Width="14" Height="14"/>
           </Button>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,24,0"
+                    Visibility="{Binding IsScanning, Converter={StaticResource BoolToVis}}">
+          <ProgressBar Width="120" Height="8" IsIndeterminate="True" VerticalAlignment="Center" Margin="0,0,8,0"/>
+          <TextBlock Text="{Binding ScanStatus}" VerticalAlignment="Center" MaxWidth="320" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+          <Button Style="{StaticResource ToolButton}" Command="{Binding CancelScanCommand}" Content="Annuler" Padding="8,2"/>
         </StackPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,24,0" Visibility="{Binding Explorer.IsBusy, Converter={StaticResource BoolToVis}}">
           <TextBlock Text="{Binding Explorer.BusyText}" VerticalAlignment="Center" Margin="0,0,10,0" MaxWidth="360" TextTrimming="CharacterEllipsis"/>

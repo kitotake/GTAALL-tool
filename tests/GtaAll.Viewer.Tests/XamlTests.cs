@@ -31,6 +31,7 @@ static class XamlTests
             new View("MainWindow.xaml", "MainWindow.xaml.cs", typeof(MainViewModel), true),
             new View("Views/ImageViewerView.xaml", "Views/ImageViewerView.xaml.cs", typeof(ImageViewerViewModel), true),
             new View("Views/AudioPlayerView.xaml", "Views/AudioPlayerView.xaml.cs", typeof(AudioPlayerViewModel), true),
+            new View("Views/ModelViewerView.xaml", "Views/ModelViewerView.xaml.cs", typeof(ModelViewerViewModel), true),
             new View("Views/TextViewerView.xaml", "Views/TextViewerView.xaml.cs", typeof(TextViewerViewModel), true),
             new View("Views/HexViewerView.xaml", "Views/HexViewerView.xaml.cs", typeof(HexViewerViewModel), true),
             new View("Views/InfoView.xaml", "Views/InfoView.xaml.cs", typeof(InfoViewModel), true),

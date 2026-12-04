@@ -83,7 +83,7 @@ public sealed class BatchExportViewModel : ObservableObject
     private static string CategoryLabel(ResourceCategory c) => c switch
     {
         ResourceCategory.Image => "Images", ResourceCategory.Audio => "Audio", ResourceCategory.Video => "Vidéos", ResourceCategory.Text => "Texte",
-        ResourceCategory.Data => "Données", ResourceCategory.Archive => "Archives", _ => "Autres"
+        ResourceCategory.Data => "Données", ResourceCategory.Archive => "Archives", ResourceCategory.Model => "Modèles 3D", _ => "Autres"
     };
 
     public string Title { get; }
