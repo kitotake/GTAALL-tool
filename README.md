@@ -1,12 +1,12 @@
 # GTAALL-tool
 
-**Visionneuse de ressources** (C# / .NET 8 / WPF) pour explorer, afficher et exporter les fichiers d'**une copie du jeu que vous possédez**, en **lecture seule**. Un seul logiciel, plusieurs modules indépendants : images, audio, archives ZIP et RPF9, magasins de textures TTPF, texte et données.
+**Visionneuse de ressources** (C# / .NET 10 / WPF) pour explorer, afficher et exporter les fichiers d'**une copie du jeu que vous possédez**, en **lecture seule**. Un seul logiciel, plusieurs modules indépendants : images, audio, archives ZIP et RPF9, magasins de textures TTPF, texte et données.
 
 > Les sources ne sont jamais modifiées. Aucune dépendance Python, aucun lanceur d'outils tiers.
 
 ## Lancer (Windows 10/11)
 
-Prérequis : **Visual Studio 2022 17.8+** (charge de travail « Développement .NET Desktop ») ou le **SDK .NET 8** seul.
+Prérequis : **Visual Studio 2022 17.14+** ou Visual Studio 2026 (charge de travail « Développement .NET Desktop »), ou le **SDK .NET 10** seul.
 
 1. Ouvrir `GtaAllTool.sln` dans Visual Studio. La restauration NuGet télécharge trois paquets : `NAudio 2.2.1` (sortie audio), `NVorbis 0.10.5` (décodage Ogg Vorbis), `Concentus 2.2.2` (décodage Opus).
 2. Définir **`GtaAll.App`** comme projet de démarrage, puis **F5**.
@@ -15,8 +15,8 @@ En ligne de commande : `dotnet build GtaAllTool.sln` puis `dotnet run --project 
 
 Tests (multiplateforme, ne demandent pas WPF) :
 ```
-dotnet run --project tests/GtaAll.Core.SmokeTests              # noyau d'origine : 158 vérifications
-dotnet run -c Release --project tests/GtaAll.Viewer.Tests      # visionneuse : 300 vérifications
+dotnet run --project tests/GtaAll.Core.SmokeTests              # noyau : 234 vérifications
+dotnet run -c Release --project tests/GtaAll.Viewer.Tests      # visionneuse : 439 vérifications
 ```
 
 ## Utiliser
@@ -42,7 +42,7 @@ dotnet run -c Release --project tests/GtaAll.Viewer.Tests      # visionneuse : 3
 | **Audio** | WAV (PCM 8/16/24/32 bits, flottant, A-law, µ-law), OGG Vorbis, Opus (mono/stéréo). Export WAV 16 bits | Opus multicanal (mappage ≠ 0) refusé ; AWC reconnu par en-tête seulement, **pas de lecture** ; audio décodé en mémoire (plafond 256 Mo) |
 | **Archives ZIP** | Arborescence, sous-dossiers, ZIP imbriqués, ZIP64 ; entrées > 64 Mo lues en flux | Entrées chiffrées non gérées (message d'erreur) ; chemins `..` ignorés |
 | **Archives RPF9** | Indexation par repérage des flux zlib (index mis en cache sur disque), aperçu, export brut | **Noms d'origine indisponibles** (table des matières chiffrée, aucun déchiffrement tenté) ; autres versions de RPF refusées explicitement |
-| **Textures TTPF** | Chaque texture = un `.dds` virtuel : BC1 à BC7 (dont BC6H), RGBA8, BGRA8, R8, RG8, R16, R16F, RGBA16, RGBA16F ; cubes (DDS cubemap à 6 faces) ; tableaux (tranche 0 à l'aperçu, toutes les tranches à l'export en lot) | **BCPack BC1 décodé de façon approchée** (signalé « rendu approché » ; flux douteux refusés) ; **volumes 3D** à une mip (éléments de 2 ou 8 octets, export DDS Texture3D). Restent en grisé avec la cause précise, jamais affichés faux : BCPack BC3/BC4/BC5/BC6H/BC7 (pas encore portés, voir `docs/BCPACK-ETAT-DE-L-ART.md`) et les autres volumes. Voir `docs/TEXTURES-NON-DECODABLES.md` |
+| **Textures TTPF** | Chaque texture = un `.dds` virtuel : BC1 à BC7 (dont BC6H), RGBA8, BGRA8, R8, RG8, R16, R16F, RGBA16, RGBA16F ; cubes (DDS cubemap à 6 faces) ; tableaux (tranche 0 à l'aperçu, toutes les tranches à l'export en lot) | **BCPack BC1 décodé de façon approchée** (signalé « rendu approché » ; flux douteux refusés) ; tables exactes extraites du jeu non distribuées et uniquement chargeables à l'exécution via `GTAALL_BCPACK_TABLES_DIR`. **Volumes 3D** à une mip (éléments de 2 ou 8 octets, export DDS Texture3D). Restent en grisé avec la cause précise, jamais affichés faux : BCPack BC3/BC4/BC5/BC6H/BC7 (pas encore portés, voir `docs/BCPACK-ETAT-DE-L-ART.md`) et les autres volumes. Voir `docs/TEXTURES-NON-DECODABLES.md` |
 | **Texte et données** | Texte (encodage détecté), XML et JSON indentés (DTD refusée), PSO/RBF reconnus par signature | Aperçu limité à 1 Mo ; PSO/RBF en hexadécimal (pas d'analyse de structure) |
 | **Vidéo** | En-tête Bink 1/2 | Pas de lecture |
 
@@ -60,24 +60,23 @@ Mesures réalisées par les tests (machine de développement, Linux) : PNG 3000�
 
 | Élément | État |
 |---|---|
-| Noyau, Imaging, Images, Archives, Textures, Audio, Vidéo, Données, BuiltIn, **Presentation** (ViewModels) | **Compilés et testés** (Linux, SDK .NET 8.0.134) : 0 avertissement, 0 erreur |
+| Noyau, Imaging, Images, Archives, Textures, Audio, Vidéo, Données, BuiltIn, **Presentation** (ViewModels) | **Compilés et testés** (Windows, SDK .NET 10.0.404) ; build Release sans avertissement, tests Smoke et Viewer réussis |
 | Décodeurs PNG/DDS/BMP/TGA | Comparés pixel à pixel (PNG, BMP, TGA, DDS non compressés : identiques) ou avec tolérance (DXT1/3/5 : écart max 8, moyen < 0,8) à des **fichiers de référence produits par des outils indépendants** (Pillow). 240 fichiers d'image corrompus au hasard : uniquement des erreurs prévues, jamais de plantage |
 | Décodeurs audio | WAV, Vorbis, Opus comparés à libsndfile / libvorbis / libopus (WAV : écart ≤ 2 ; Vorbis et Opus : écart relatif < 2 %). 75 fichiers corrompus au hasard : erreurs prévues uniquement |
 | Conteneurs, export, cache | ZIP (imbriqué, chemin d'évasion, entrée de 70 Mo), RPF9 et TTPF **synthétiques**, export en lot (conflits, annulation, chemins hostiles, fichiers illisibles), cache LRU : testés |
 | ViewModels | Explorateur (arbre, liste, filtres, tri, recherche récursive, historique, archives, erreurs), aperçu (annulation, sélections rapides), lecteur audio, visionneuse d'image, boîte d'export : testés avec un faux thread d'interface et de faux services. Ces tests ont révélé **plusieurs défauts réels**, corrigés (sélection de l'arbre, ouverture d'archive lancée deux fois, chargement concurrent de l'arbre, liste périmée pendant l'ouverture d'une archive, annulation d'export) |
 | Extensibilité | Un module d'exemple complet (nouveau type, visualiseur, conversion) s'intègre sans toucher au noyau : testé |
-| `GtaAll.App` (WPF) | **Jamais compilé ni lancé par l'auteur de cette version** (WPF ne se compile pas sous Linux ; NuGet inaccessible depuis l'environnement). Contrôles faits à la place : XAML bien formé ; **chaque liaison `{Binding}` (134) vérifiée par réflexion contre le ViewModel**, chaque ressource (287) et gestionnaire (34) résolus (test `XamlTests`, rejoué à chaque exécution) ; code C# compilé par Roslyn sans les assemblies WPF : aucune erreur sur les API du projet. **Ce n'est pas une compilation WPF** |
-| BCPack BC1, volumes 3D, rapport de diagnostic (ajouts de décembre 2026) | **Jamais compilés ni exécutés en C#** (environnement sans `dotnet`). Vérifiés à la place : miroir Python de la logique contre le décodeur de référence de bcpack-rs et contre des flux fabriqués par un encodeur de test, adressage 3D injectif, contrôle d'équilibre syntaxique. Les tests `SmokeTests` correspondants sont à exécuter. Rendu sur données réelles non vérifié |
-| Lecture audio (NAudio), décodage WIC | Écrits d'après l'API documentée, **jamais exécutés** |
+| `GtaAll.App` (WPF) | Compilation Release WPF réussie sur Windows avec .NET 10.0.404, sans avertissement. **L'application n'a pas encore été lancée ni vérifiée visuellement**. Le test `XamlTests` vérifie les liaisons `{Binding}` (134), ressources (287) et gestionnaires (34) |
+| BCPack BC1, volumes 3D, rapport de diagnostic | Compilés et exécutés dans les Smoke tests sur vecteurs synthétiques. Le rendu sur des données réelles du jeu reste à vérifier |
+| Lecture audio (NAudio), décodage WIC | Compilation réussie ; lecture audio et décodage WIC restent à valider dans l'application |
 | Aspect visuel | **Jamais vu** : mise en page, thèmes, icônes à valider à l'œil |
-| Archives réelles du jeu | Jamais testé (données synthétiques uniquement) ; les noms de paquets NuGet/versions ont été vérifiés dans les sources officielles, la restauration depuis nuget.org n'a pas été exécutée |
+| Archives réelles du jeu | Jamais testé (données synthétiques uniquement) ; restauration NuGet réussie, les versions connues n'ont aucun paquet vulnérable signalé par `dotnet list package --vulnerable --include-transitive` |
 
-### À faire sous Windows (première fois)
-1. `dotnet build GtaAllTool.sln` : si une erreur de compilation WPF apparaît, c'est dans `src/GtaAll.App` (le reste est validé) ; envoyez-la.
-2. Lancer l'application : assistant de bienvenue, ouverture d'un dossier de test, un PNG, un DDS, un WAV, un OGG, un ZIP.
-3. Lecture audio : vérifier le son, la pause, le déplacement, l'arrêt en changeant de fichier ; sans carte son, un message doit s'afficher.
-4. Essayer un vrai `.rpf` et un vrai `.ttpf` ; tester l'export en lot d'un dossier vers un dossier **hors** des sources.
-5. Changer de thème dans Paramètres et vérifier la lisibilité des listes, de l'arbre et des visionneuses.
+### Validation manuelle restant à faire sous Windows
+1. Lancer l'application : assistant de bienvenue, ouverture d'un dossier de test, un PNG, un DDS, un WAV, un OGG, un ZIP.
+2. Lecture audio : vérifier le son, la pause, le déplacement, l'arrêt en changeant de fichier ; sans carte son, un message doit s'afficher.
+3. Essayer un vrai `.rpf` et un vrai `.ttpf` ; tester l'export en lot d'un dossier vers un dossier **hors** des sources.
+4. Changer de thème dans Paramètres et vérifier la lisibilité des listes, de l'arbre et des visionneuses.
 
 ## Apparence
 - **Deux axes indépendants** : le *thème* (couleurs seules) et le *style* (surfaces : Standard ou Liquid Glass). L'*accent* se surcharge par-dessus le thème (7 préréglages ou `#RRGGBB`, ajusté automatiquement s'il est illisible).

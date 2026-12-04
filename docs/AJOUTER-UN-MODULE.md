@@ -3,7 +3,7 @@
 Un module ajoute un **type de fichier** (ou un conteneur) sans toucher au noyau ni à l'explorateur. Le code ci-dessous est exécuté par `tests/GtaAll.Viewer.Tests/ExtensibilityTests.cs` : c'est un module réel, pas un schéma.
 
 ## 1. Créer le projet
-`src/GtaAll.MonModule/GtaAll.MonModule.csproj` (net8.0, `ProjectReference` vers `GtaAll.Core` uniquement) et l'ajouter à `GtaAllTool.sln`.
+`src/GtaAll.MonModule/GtaAll.MonModule.csproj` (`TargetFramework` hérité de `Directory.Build.props`, `ProjectReference` vers `GtaAll.Core` uniquement) et l'ajouter à `GtaAllTool.sln`.
 
 ## 2. Écrire le module
 

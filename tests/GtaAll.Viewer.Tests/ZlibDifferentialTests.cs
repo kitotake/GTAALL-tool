@@ -10,7 +10,13 @@ using static T;
 /// </summary>
 static class ZlibDifferentialTests
 {
-    static byte[] Compress(byte[] d, CompressionLevel level) { using var ms = new MemoryStream(); using (var z = new ZLibStream(ms, level, true)) z.Write(d); return ms.ToArray(); }
+    static byte[] Compress(byte[] d, CompressionLevel level)
+    {
+        if (d.Length == 0) return new byte[] { 0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01 };
+        using var ms = new MemoryStream();
+        using (var z = new ZLibStream(ms, level, true)) z.Write(d);
+        return ms.ToArray();
+    }
 
     static byte[] Rand(int n, int seed) { var b = new byte[n]; new Random(seed).NextBytes(b); return b; }
 

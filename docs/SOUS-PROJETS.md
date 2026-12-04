@@ -1,6 +1,6 @@
 # Rapport des sous-projets (`sous-tool/`)
 
-Le dépôt ne contient que des **pointeurs Git (gitlinks, mode 160000)** sans `.gitmodules` ni code. Aucun code n'a été copié dans `sous-tool/`.
+Le dépôt contient des **pointeurs Git (gitlinks, mode 160000)** sous `sous-tool/`, sans code copié. `.gitmodules` associe maintenant chaque chemin à l'URL `origin` déjà configurée dans son checkout local. Les deux sources signalées comme ambiguës (6stars, GTA6-Asset-Info) conservent le choix local existant; les commits RageForge et rage-tools-vi restent à vérifier auprès de leurs dépôts distants.
 Méthode : recherche par nom et par SHA sur GitHub, puis **clone du dépôt candidat et contrôle que l'objet commit du gitlink y existe** (`git cat-file -e <sha>^{commit}`). Date de vérification : 2026-11-25.
 
 | Sous-projet | SHA du gitlink | Dépôt(s) contenant ce commit | Commit vérifié | Statut |

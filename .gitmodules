@@ -1,0 +1,57 @@
+[submodule "sous-tool/0x52504639"]
+	path = sous-tool/0x52504639
+	url = https://github.com/SentinelInteractive/0x52504639.git
+[submodule "sous-tool/6stars"]
+	path = sous-tool/6stars
+	url = https://github.com/meetox80/6stars.git
+[submodule "sous-tool/AWC_from_RPF9_Extractor"]
+	path = sous-tool/AWC_from_RPF9_Extractor
+	url = https://github.com/Albotterin/AWC_from_RPF9_Extractor.git
+[submodule "sous-tool/GTA6-Asset-Info"]
+	path = sous-tool/GTA6-Asset-Info
+	url = https://github.com/walkthestars/GTA6-Asset-Info.git
+[submodule "sous-tool/PercyStar"]
+	path = sous-tool/PercyStar
+	url = https://github.com/rpatty-dev/PercyStar.git
+[submodule "sous-tool/RageForge"]
+	path = sous-tool/RageForge
+	url = https://github.com/nullbrik/RageForge.git
+[submodule "sous-tool/SixNG"]
+	path = sous-tool/SixNG
+	url = https://github.com/holdmysocks/SixNG.git
+[submodule "sous-tool/XBOX-Inspector"]
+	path = sous-tool/XBOX-Inspector
+	url = https://github.com/kry-vex-gta/XBOX-Inspector.git
+[submodule "sous-tool/awesome-gta6-reverse-engineering"]
+	path = sous-tool/awesome-gta6-reverse-engineering
+	url = https://github.com/Ahmet-Dedeler/awesome-gta6-reverse-engineering.git
+[submodule "sous-tool/bcpack-rs"]
+	path = sous-tool/bcpack-rs
+	url = https://github.com/Ahmet-Dedeler/bcpack-rs.git
+[submodule "sous-tool/gta6-explorer"]
+	path = sous-tool/gta6-explorer
+	url = https://github.com/HolyRoses/gta6-explorer.git
+[submodule "sous-tool/gta6-pc-port-hub"]
+	path = sous-tool/gta6-pc-port-hub
+	url = https://github.com/fishingpvalues/gta6-pc-port-hub.git
+[submodule "sous-tool/rage-tools-vi"]
+	path = sous-tool/rage-tools-vi
+	url = https://github.com/lynxnathan/rage-tools-vi.git
+[submodule "sous-tool/rage9-re"]
+	path = sous-tool/rage9-re
+	url = https://github.com/Ahmet-Dedeler/rage9-re.git
+[submodule "sous-tool/rpf9-explorer"]
+	path = sous-tool/rpf9-explorer
+	url = https://github.com/breadbbbb/rpf9-explorer.git
+[submodule "sous-tool/rpf9-research"]
+	path = sous-tool/rpf9-research
+	url = https://github.com/JoshRob297/rpf9-research.git
+[submodule "sous-tool/ttpf-studio"]
+	path = sous-tool/ttpf-studio
+	url = https://github.com/woreksami/ttpf-studio.git
+[submodule "sous-tool/vice-lens"]
+	path = sous-tool/vice-lens
+	url = https://github.com/Librett0/vice-lens.git
+[submodule "sous-tool/xbox-hle-lab"]
+	path = sous-tool/xbox-hle-lab
+	url = https://github.com/sub-north/xbox-hle-lab.git
