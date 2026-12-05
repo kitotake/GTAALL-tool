@@ -2,6 +2,7 @@ Console.WriteLine("== Imaging ==");  ImagingTests.Run();
 Console.WriteLine("== Audio ==");    AudioTests.Run();
 Console.WriteLine("== Audio AWC =="); AwcTests.Run();
 Console.WriteLine("== Indexeur RPF9 (régressions) =="); Rpf9IndexerTests.Run();
+Console.WriteLine("== RPF7 (intégrité, entrées anormales, fuzz) =="); Rpf7Tests.Run();
 Console.WriteLine("== Inflateur (différentiel) =="); ZlibDifferentialTests.Run();
 Console.WriteLine("== RBF et PSO =="); StructuredBinaryTests.Run();
 Console.WriteLine("== Modèles 3D =="); ModelTests.Run();

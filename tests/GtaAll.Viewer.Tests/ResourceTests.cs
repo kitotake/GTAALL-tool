@@ -224,10 +224,14 @@ static class ResourceTests
 
         var traversalPath = BuildRpf7(Path.Combine(tree.Root, "traversal.rpf"), compressedName: "../evil.txt");
         var traversalItem = folder.GetChildren("").Single(item => item.Name == "traversal.rpf");
+        using var traversal = reg.FindContainerProvider(traversalItem)!.Open(folder, traversalItem, ctx);
+        var traversalItems = traversal.GetChildren("");
+        Check(traversalItems.Count == 3 && traversalItems.All(item => item.Path == item.Name && !item.Name.Contains('/') && !item.Name.Contains('\\')),
+            "RPF7 : nom d'évasion listé sans séparateur (aucun chemin ne peut sortir du dossier d'export)");
         bool traversalRefused = false;
-        try { reg.FindContainerProvider(traversalItem)!.Open(folder, traversalItem, ctx); }
-        catch (InvalidDataException) { traversalRefused = true; }
-        Check(traversalRefused, "RPF7 : chemin d'évasion refusé");
+        try { traversal.OpenRead(traversalItems[0]); } catch (InvalidDataException) { traversalRefused = true; }
+        Check(traversalRefused && traversalItems[0].Unavailable?.Contains("séparateur") == true && traversalItems[1].Unavailable == null,
+            "RPF7 : nom d'évasion marqué indisponible et illisible, autres entrées intactes");
 
         // ---------------- TTPF ----------------
         var ttItem = folder.GetChildren("").First(k => k.Name == "synth.ttpf");
