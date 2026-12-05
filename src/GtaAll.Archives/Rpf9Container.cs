@@ -1,3 +1,4 @@
+using System.Globalization;
 using GtaAll.Core.Formats;
 using GtaAll.Core.Resources;
 using GtaAll.Core.Settings;
@@ -45,10 +46,24 @@ public sealed class Rpf9Container : IResourceContainer
             });
         }
         int awc = index.Entries.Count(e => e.Kind == EntryKind.Awc);
-        Notice = _items.Count == 0
+        // Un toc_end hors du fichier rend l'index vide parce que l'archive est tronquée ou incohérente, pas parce qu'elle serait chiffrée :
+        // le message d'en-tête passe en premier.
+        long? tocEnd = ReadTocEnd(index);
+        bool headerInconsistent = _items.Count == 0 && tocEnd is { } toc && (toc < Rpf9Header.Size || toc > index.ArchiveLength);
+        Notice = headerInconsistent
+            ? $"toc_end 0x{tocEnd:X} hors du fichier : en-tête incohérent. L'archive est probablement tronquée ou corrompue ; aucune entrée n'a pu être repérée."
+            : _items.Count == 0
             ? "Aucune entrée trouvée : l'archive est peut-être entièrement chiffrée (la table des matières n'est pas déchiffrée)."
             : $"{_items.Count:N0} entrée(s) retrouvées par repérage des flux zlib{(awc > 0 ? $" et de {awc:N0} AWC non compressé(s) (signature ADAT)" : "")}. Noms d'origine indisponibles (table des matières chiffrée)."
               + (index.Warnings.Count > 0 ? " " + string.Join(" ", index.Warnings) : "");
+    }
+
+    /// <summary>toc_end relevé dans l'en-tête de l'index, ou null s'il est absent ou illisible.</summary>
+    private static long? ReadTocEnd(Rpf9Index index)
+    {
+        var field = index.HeaderFields.FirstOrDefault(f => f.Name == "toc_end");
+        return field is { Value: { } value } && value.StartsWith("0x", StringComparison.Ordinal)
+            && long.TryParse(value.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var toc) ? toc : null;
     }
 
     public string Id { get; }

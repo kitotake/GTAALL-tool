@@ -48,8 +48,20 @@ public static class IndexCache
     {
         var f = FileFor(cacheDir, archivePath);
         if (!File.Exists(f)) return null;
-        try { using var s = File.OpenRead(f); return JsonSerializer.Deserialize<Rpf9Index>(s); }
+        // Une erreur de cache ne doit jamais empêcher d'ouvrir l'archive : fichier verrouillé ou inaccessible, JSON corrompu, ou JSON
+        // valide mais vide de ce que le code suppose présent. Dans tous ces cas on renvoie null et l'appelant refait l'index.
+        try
+        {
+            using var s = File.OpenRead(f);
+            var idx = JsonSerializer.Deserialize<Rpf9Index>(s);
+            return idx is { Entries: not null, HeaderFields: not null, Warnings: not null }
+                && !idx.Entries.Any(e => e is null || e.Head is null) && !idx.HeaderFields.Any(field => field is null)
+                ? idx : null;
+        }
         catch (JsonException) { return null; }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (NotSupportedException) { return null; }
     }
 
     public static void Save(string cacheDir, Rpf9Index idx)
