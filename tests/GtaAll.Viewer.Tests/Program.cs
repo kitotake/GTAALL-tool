@@ -4,6 +4,7 @@ Console.WriteLine("== Audio AWC =="); AwcTests.Run();
 Console.WriteLine("== Indexeur RPF9 (régressions) =="); Rpf9IndexerTests.Run();
 Console.WriteLine("== RPF9 / GTA VI (pages et modèles statiques) =="); Rpf9ModelTests.Run();
 Console.WriteLine("== RPF7 (intégrité, entrées anormales, fuzz) =="); Rpf7Tests.Run();
+Console.WriteLine("== Ressources RAGE (pages système et graphique) =="); RageResourceTests.Run();
 Console.WriteLine("== Inflateur (différentiel) =="); ZlibDifferentialTests.Run();
 Console.WriteLine("== RBF et PSO =="); StructuredBinaryTests.Run();
 Console.WriteLine("== Modèles 3D =="); ModelTests.Run();

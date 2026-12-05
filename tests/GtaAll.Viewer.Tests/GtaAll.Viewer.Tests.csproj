@@ -10,6 +10,7 @@
     <ProjectReference Include="..\..\src\GtaAll.Imaging\GtaAll.Imaging.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Images\GtaAll.Images.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Archives\GtaAll.Archives.csproj" />
+    <ProjectReference Include="..\..\src\GtaAll.Rage\GtaAll.Rage.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Textures\GtaAll.Textures.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Audio\GtaAll.Audio.csproj" />
     <ProjectReference Include="..\..\src\GtaAll.Models\GtaAll.Models.csproj" />
