@@ -6,8 +6,9 @@ using GtaAll.Core.Resources;
 using static T;
 
 /// <summary>
-/// Robustesse RPF9 : le cache d'index ne doit jamais empêcher d'ouvrir une archive (fiche P9-7), et une archive tronquée doit être
-/// annoncée comme telle plutôt que comme « peut-être chiffrée » (fiche P9-9). Archives synthétiques uniquement.
+/// Robustesse RPF9 : le cache d'index ne doit jamais empêcher d'ouvrir une archive (fiche P9-7), une archive tronquée doit être
+/// annoncée comme telle plutôt que comme « peut-être chiffrée » (fiche P9-9), et l'indexeur signale ce qu'il ne couvre pas :
+/// octets hors de tout flux 78 DA (P9-3) et signatures de sous-archives (P9-5). Archives synthétiques uniquement.
 /// </summary>
 static class Rpf9RobustnessTests
 {
@@ -29,6 +30,29 @@ static class Rpf9RobustnessTests
         File.WriteAllBytes(path, bytes);
         return path;
     }
+
+    static byte[] ZlibLevel(byte[] data, CompressionLevel level)
+    {
+        using var buffer = new MemoryStream();
+        using (var z = new ZLibStream(buffer, level, true)) z.Write(data);
+        return buffer.ToArray();
+    }
+
+    static byte[] Rand(int length, int seed) { var b = new byte[length]; new Random(seed).NextBytes(b); return b; }
+
+    /// <summary>Archive à en-tête de 0x40 octets (toc_end donné) puis des pièces posées à des offsets précis ; le reste est à zéro.</summary>
+    static string Layout(string dir, string name, uint tocEnd, params (long At, byte[] Data)[] pieces)
+    {
+        var bytes = new byte[pieces.Max(p => p.At + p.Data.Length)];
+        Rpf9Header.Magic.CopyTo(bytes, 0);
+        BitConverter.GetBytes(tocEnd).CopyTo(bytes, 4);
+        foreach (var (at, data) in pieces) data.CopyTo(bytes, at);
+        var path = Path.Combine(dir, name);
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
+    static byte[] Magic9() { var b = new byte[0x40]; Rpf9Header.Magic.CopyTo(b, 0); BitConverter.GetBytes(0x1100u).CopyTo(b, 4); return b; }
 
     static IResourceContainer Open(ResourceRegistry registry, FolderContainer folder, string name, string cacheDir)
     {
@@ -102,6 +126,37 @@ static class Rpf9RobustnessTests
                 "RPF9 à en-tête cohérent mais sans entrée : message habituel conservé (pas de faux diagnostic de troncature)");
         using (var rc = Open(reg, folder, "ok.rpf", TempDir("rpf9c4")))
             Check(rc.GetChildren("").Count == 1 && !rc.Notice!.Contains("incohérent"), "RPF9 sain : aucun message d'incohérence");
+
+        // ---------------- P9-5 : sous-archives (signature 9FPR aux frontières de 4 Kio) ----------------
+        var xml = Zlib("<root><item/></root>"u8.ToArray());
+        var nested = Rpf9Indexer.Build(Layout(dir, "nested.rpf", 0x100, (0x1000, Magic9()), (0x2000, xml)), null, default, findRawAwc: false);
+        Check(nested.Warnings.Any(w => w.Contains("1 signature(s) 9FPR") && w.Contains("0x1000") && w.Contains("non explorée")) && nested.Entries.Count == 1,
+            "RPF9 : second en-tête à 0x1000 signalé comme sous-archive possible, le flux zlib voisin reste indexé");
+        var two = Rpf9Indexer.Build(Layout(dir, "nested2.rpf", 0x100, (0x1000, Magic9()), (0x3000, Magic9()), (0x4000, xml)), null, default, findRawAwc: false);
+        Check(two.Warnings.Any(w => w.Contains("2 signature(s) 9FPR") && w.Contains("0x1000") && w.Contains("0x3000")), "RPF9 : deux sous-archives possibles, offsets listés");
+        var inToc = Rpf9Indexer.Build(Layout(dir, "nested_toc.rpf", 0x2000, (0x1000, Magic9()), (0x2000, xml)), null, default, findRawAwc: false);
+        Check(!inToc.Warnings.Any(w => w.Contains("9FPR")), "RPF9 : octets 9FPR à l'intérieur de la table des matières ignorés (zone chiffrée)");
+        var offGrid = Rpf9Indexer.Build(Layout(dir, "nested_grid.rpf", 0x100, (0x1010, Magic9()), (0x2000, xml)), null, default, findRawAwc: false);
+        Check(!offGrid.Warnings.Any(w => w.Contains("9FPR")), "RPF9 : 9FPR hors frontière de 4 Kio (0x1010) non signalé : la règle ne vise que les frontières de 4 Kio");
+        var noStream = Rpf9Indexer.Build(Layout(dir, "nested_nostream.rpf", 0x100, (0x1000, Magic9()), (0x8000, new byte[16])), null, default, findRawAwc: false);
+        Check(noStream.Entries.Count == 0 && noStream.Warnings.Any(w => w.Contains("sans compression zlib")) && noStream.Warnings.Any(w => w.Contains("9FPR")),
+            "RPF9 : sans aucun flux zlib, l'avertissement habituel et celui des sous-archives coexistent");
+        Check(!Rpf9Indexer.Build(good, null, default, findRawAwc: false).Warnings.Any(w => w.Contains("9FPR")), "RPF9 sain : aucune signature de sous-archive signalée");
+
+        // ---------------- P9-3 : octets couverts par aucun flux 78 DA ----------------
+        var small = Zlib("petit flux 78 DA\n"u8.ToArray());
+        var otherLevel = ZlibLevel(Rand(100_000, 11), CompressionLevel.Optimal);          // en-tête 78 9C : jamais repéré par l'indexeur
+        Check(otherLevel[0] == 0x78 && otherLevel[1] == 0x9C, "préparation : flux zlib de niveau par défaut, en-tête 78 9C");
+        var partial = Rpf9Indexer.Build(Layout(dir, "partial.rpf", 0x1000, (0x1000, small), (0x1100, otherLevel)), null, default, findRawAwc: false);
+        Check(partial.Entries.Count == 1 && partial.Warnings.Any(w => w.Contains("ne sont couverts par aucun flux zlib 78 DA") && w.Contains("78 9C")),
+            "RPF9 : un gros flux 78 9C n'est pas indexé et l'avertissement de couverture le dit (autres niveaux de compression)");
+        var allDa = ZlibLevel(Rand(100_000, 12), CompressionLevel.SmallestSize);
+        var full = Rpf9Indexer.Build(Layout(dir, "full.rpf", 0x1000, (0x1000, allDa)), null, default, findRawAwc: false);
+        Check(full.Entries.Count == 1 && !full.Warnings.Any(w => w.Contains("ne sont couverts")), "RPF9 : archive entièrement couverte par des flux 78 DA, pas d'avertissement de couverture");
+        var mostly = Rpf9Indexer.Build(Layout(dir, "mostly.rpf", 0x1000, (0x1000, allDa), (0x1000 + ((allDa.Length + 15) & ~15) + 0x10, ZlibLevel(Rand(8_000, 13), CompressionLevel.Optimal))), null, default, findRawAwc: false);
+        Check(mostly.Entries.Count == 1 && !mostly.Warnings.Any(w => w.Contains("ne sont couverts")), "RPF9 : moins de 25 % d'octets hors flux -> pas d'avertissement (seuil)");
+        var tinyPartial = Rpf9Indexer.Build(Layout(dir, "tiny_partial.rpf", 0x1000, (0x1000, small), (0x1100, ZlibLevel(Rand(5_000, 14), CompressionLevel.Optimal))), null, default, findRawAwc: false);
+        Check(tinyPartial.Entries.Count == 1 && !tinyPartial.Warnings.Any(w => w.Contains("ne sont couverts")), "RPF9 : moins de 64 Kio de données -> pas d'avertissement de couverture (l'alignement suffit à l'expliquer)");
 
         try { Directory.Delete(dir, true); Directory.Delete(cacheDir, true); } catch (IOException) { }
     }
