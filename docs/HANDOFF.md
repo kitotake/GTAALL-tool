@@ -6,8 +6,8 @@
 - **Projet** : GTAALL-tool — visionneuse de ressources C# / .NET 10 / WPF, lecture seule, pour explorer les fichiers d'**une copie du jeu que possède l'utilisateur** (dépôt GitHub `kitotake/GTAALL-tool`).
 - **Fait** : explorateur (arbre + liste + filtres + recherche récursive), visionneuses intégrées (image, **modèle 3D**, son, texte/XML/JSON, hexadécimal), archives **ZIP / RPF9 / TTPF** ouvertes comme des dossiers, export individuel et en lot avec conversion, cache LRU, modules indépendants.
 - **Scanner** : bouton qui compte les fichiers et extensions sous le dossier racine ouvert, y compris les formats inconnus ; le rapport précise que le contenu interne des archives est exclu.
-- **Dernier chantier** : module **Modèles 3D** (OBJ, STL, PLY, glTF/GLB) — analyseurs, écrivains, ViewModel de caméra, vue WPF `Viewport3D`.
-- **État actuel** : tests Core et Viewer exécutés sous Windows et réussis (633 vérifications Viewer) ; solution Release compilée, y compris `GtaAll.App`, sans avertissement. L'application n'a pas encore été lancée ni vérifiée visuellement.
+- **Dernier chantier** : prise en charge expérimentale des modèles statiques GTA VI RPF9 `.#dr`/`.#ft` — reconstruction des pages RAGE, décodage de positions et meshlets vers `MeshData`, réutilisation de la visionneuse existante.
+- **État avant ce chantier** : tests Core et Viewer exécutés sous Windows et réussis (633 vérifications Viewer) ; solution Release compilée, y compris `GtaAll.App`, sans avertissement. Les nouveaux changements RPF9/GTA VI **n'ont pas été compilés ni exécutés dans cette session**; l'application n'a pas été lancée ni vérifiée visuellement.
 - **Prochaine action concrète** : lancer l'application et vérifier le rendu 3D sur des fichiers de test, voir §8.
 
 ## 2. Utilisateur et environnement
@@ -56,14 +56,17 @@ Fichiers de référence : `python3 tests/GtaAll.Viewer.Tests/TestData/make_fixtu
 - BMP 32 bits : alpha uniquement via masque V4/V5 (le 4ᵉ octet de `BI_RGB` est « réservé »).
 - Adresses TTPF : en pages de 4 Kio relatives à `0x1000` (`Virt = 0x1000 + valeur × 0x1000`) — source d'une erreur de fixture.
 - RPF9 : table des matières **chiffrée, aucun déchiffrement tenté** ; noms d'origine indisponibles ; entrées retrouvées par repérage de flux zlib. **Ne pas ajouter de déchiffrement** sans décision explicite de l'utilisateur.
+- RPF9 : les ressources classées `RageObj` reconstruisent maintenant pages système/graphiques depuis les flux zlib. Le décodeur statique GTA VI prend uniquement les `.#dr`/`.#ft` dont les descripteurs de géométrie `0x1601`, indices `0x1380`, mesh blobs et meshlets correspondent aux notes locales; il ne reconstitue pas l'arbre drawable/LOD et doit encore être validé par compilation, tests synthétiques et archive réelle.
 - **Fichiers voisins** : `SiblingFiles` (Core) donne aux gestionnaires un accès borné aux fichiers du même dossier/archive (utilisé par glTF + `.bin`). Mutation testée : la règle « .. » est doublée par la règle « ne finit pas par un point » et par la résolution par liste du conteneur ; ne pas les simplifier. Le cache d'aperçu ne voit pas un `.bin` modifié seul.
-- Formats de modèles propres au jeu : **aucune spécification vérifiée** ⇒ non gérés (ne pas en inventer).
+- Modèles GTA VI : sous-ensemble `.#dr`/`.#ft` statique implémenté d'après les notes communautaires présentes dans `sous-tool/GTA6-Asset-Info`; pas de textures, matériaux, skinning ni animations. Les types non documentés sont refusés explicitement. Les modèles GTA V RPF7 (`.ydr`, `.ydd`, `.yft`, `.wdr`, `.wft`) restent non gérés.
 - Un test qui échoue est d'abord examiné : plusieurs fois c'était le **test** qui avait tort (référence flottante libsndfile, normales absentes chez trimesh, invariant de colinéarité faux, champ de vision horizontal). Corriger le bon côté.
 
 ## 8. Backlog priorisé
 1. **Validation manuelle Windows** : lancer l'application et essayer un dossier, PNG, DDS, WAV/OGG, ZIP, puis un `.glb`, `.obj` ou `.stl` (rotation, zoom, parties).
 2. Corriger ce que le lancement réel révèle (mise en page, thèmes, icônes, audio).
-3. Améliorations identifiées, non faites : sélection de mip DDS ; lecture AWC ; vignettes d'images (grille virtualisée) ; recherche dans la vue hexadécimale ; glisser-déposer pour exporter ; textures de modèle ; wireframe 3D ; réglage de la taille/zoom de la liste ; mise en cache disque des aperçus lourds.
+3. Vérifier le nouveau décodeur GTA VI RPF9 : lancer les tests Viewer, corriger les écarts, puis essayer une archive réelle `.#dr`/`.#ft`. Un test synthétique de routage vers `ModelContent` a été ajouté mais n'a pas encore été exécuté; l'ouverture visuelle réelle reste à vérifier.
+4. Implémenter séparément les modèles GTA V/RPF7 seulement à partir de formats suffisamment documentés et testables.
+5. Améliorations identifiées, non faites : sélection de mip DDS ; lecture AWC ; vignettes d'images (grille virtualisée) ; recherche dans la vue hexadécimale ; glisser-déposer pour exporter ; textures de modèle ; wireframe 3D ; réglage de la taille/zoom de la liste ; mise en cache disque des aperçus lourds.
 4. Hygiène : supprimer `Themes/Dark.xaml` s'il n'est plus référencé (note du README d'origine) ; envisager `Directory.Build.props` (analyseurs, `TreatWarningsAsErrors`).
 
 ## 9. Protocole de reprise

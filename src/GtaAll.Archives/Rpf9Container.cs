@@ -34,11 +34,12 @@ public sealed class Rpf9Container : IResourceContainer
                 EntryKind.Awc => (ResourceCategory.Audio, "AWC"),
                 _ => (ResourceCategory.Other, "Binaire")
             };
+            var tag = e.Kind == EntryKind.RageObj ? new Rpf9RageResourceSource(_path, e) : e;
             _items.Add(new ResourceItem(name, name, false)
             {
                 Size = e.InflatedSize, PackedSize = e.CompressedSize,
                 Detail = e.StreamCount > 1 ? $"{e.StreamCount} flux · offset 0x{e.Offset:X}" : $"offset 0x{e.Offset:X}",
-                Tag = e, Category = cat, TypeLabel = label, IsClassified = true
+                Tag = tag, Category = cat, TypeLabel = label, IsClassified = true
             });
         }
         int awc = index.Entries.Count(e => e.Kind == EntryKind.Awc);
@@ -58,6 +59,7 @@ public sealed class Rpf9Container : IResourceContainer
 
     public Stream OpenRead(ResourceItem item)
     {
+        if (item.Tag is Rpf9RageResourceSource rageSource) return rageSource.OpenRaw();
         if (item.Tag is not Rpf9Entry e) throw new InvalidOperationException("Élément inconnu de cette archive.");
         // entrée non compressée : vue directe sur la plage du fichier, sans copie en mémoire
         if (e.Kind == EntryKind.Awc && e.StreamCount == 0) return new RangeStream(_path, e.Offset, e.InflatedSize);

@@ -43,6 +43,13 @@ public static class ModelFormats
         return (r.Mesh, r.FormatDetail, r.ZUp);
     }
 
+    /// <summary>Lit le sous-ensemble statique documenté d'un drawable ou fragment GTA VI reconstruit.</summary>
+    public static (MeshData Mesh, string Format, bool ZUp) ReadRageResource(RageResourcePages pages, CancellationToken ct = default)
+    {
+        var result = Gta6DrawableFormat.Parse(pages, ct);
+        return (result.Mesh, result.FormatDetail, result.ZUp);
+    }
+
     internal static long MaxFileBytes => MaxFile;
 }
 
@@ -53,12 +60,21 @@ public sealed class ModelHandler : IResourceHandler
     public string Name => "Modèles 3D";
 
     public bool CanHandle(ResourceItem item, ReadOnlySpan<byte> head) =>
-        ModelFormats.Extensions.Contains(item.Extension) || GltfFormat.IsGlb(head) || head.StartsWith("ply\n"u8) || head.StartsWith("ply\r"u8);
+        item.Tag is IRageResourcePageSource || ModelFormats.Extensions.Contains(item.Extension) || GltfFormat.IsGlb(head) || head.StartsWith("ply\n"u8) || head.StartsWith("ply\r"u8);
 
     public PreviewContent Preview(PreviewRequest r)
     {
-        var data = StreamUtil.ReadAll(r.Content, ModelFormats.MaxFileBytes);
-        var res = ModelFormats.Parse(data, r.Item.Extension, r.ReadSibling);
+        ParseResult res;
+        if (r.Item.Tag is IRageResourcePageSource source)
+        {
+            try { res = Gta6DrawableFormat.Parse(source.ReadPages(r.Ct), r.Ct); }
+            finally { source.ReleasePages(); }
+        }
+        else
+        {
+            var data = StreamUtil.ReadAll(r.Content, ModelFormats.MaxFileBytes);
+            res = ModelFormats.Parse(data, r.Item.Extension, r.ReadSibling);
+        }
         var m = res.Mesh;
         var props = new List<PropertyEntry>
         {
@@ -84,14 +100,23 @@ public sealed class ModelHandler : IResourceHandler
 
     public void Export(ExportRequest r)
     {
-        var data = StreamUtil.ReadAll(r.Content, ModelFormats.MaxFileBytes);
-        var res = ModelFormats.Parse(data, r.Item.Extension, r.ReadSibling);
+        ParseResult res;
+        if (r.Item.Tag is IRageResourcePageSource source)
+        {
+            try { res = Gta6DrawableFormat.Parse(source.ReadPages(r.Ct), r.Ct); }
+            finally { source.ReleasePages(); }
+        }
+        else
+        {
+            var data = StreamUtil.ReadAll(r.Content, ModelFormats.MaxFileBytes);
+            res = ModelFormats.Parse(data, r.Item.Extension, r.ReadSibling);
+        }
         r.Ct.ThrowIfCancellationRequested();
         ModelFormats.Write(res.Mesh, r.Format.Id, r.Destination);
     }
 }
 
-/// <summary>Module Modèles 3D : formats ouverts et documentés uniquement. Les formats de modèles propres au jeu ne sont pas gérés.</summary>
+/// <summary>Module Modèles 3D : formats ouverts et sous-ensemble statique GTA VI documenté.</summary>
 public sealed class ModelsModule : IResourceModule
 {
     private static readonly IResourceHandler[] HandlerList = { new ModelHandler() };

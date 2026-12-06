@@ -2,7 +2,7 @@ namespace GtaAll.Core.Formats;
 
 /// <summary>
 /// Export brut d'une entrée : concaténation des flux zlib décompressés, ou copie telle quelle des octets d'une entrée non compressée (AWC).
-/// Les ressources RAGE (pages système/graphiques) ne sont PAS réassemblées ni converties à ce stade.
+/// La reconstruction des pages RAGE est réservée à l'aperçu; cet export conserve le contenu concaténé d'origine.
 /// </summary>
 public static class Rpf9Exporter
 {
@@ -20,9 +20,9 @@ public static class Rpf9Exporter
     /// <summary>Écrit le contenu brut (flux zlib décompressés, concaténés) d'une entrée dans <paramref name="destination"/>.</summary>
     public static void CopyEntryTo(string archivePath, Rpf9Entry e, Stream destination, CancellationToken ct)
     {
-        using var h = File.OpenHandle(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (e.Kind == EntryKind.Awc && e.StreamCount == 0)
         {
+            using var h = File.OpenHandle(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             // entrée non compressée : copie directe de la plage [Offset, EndOffset)
             var copy = new byte[(int)Math.Min(Math.Max(e.CompressedSize, 1), 1 << 20)];
             long at = e.Offset;
@@ -36,15 +36,30 @@ public static class Rpf9Exporter
             }
             return;
         }
-        var buf = new byte[(int)Math.Min(e.CompressedSize + 16, 64 << 20)];
+
+        ReadInflatedStreams(archivePath, e, data => destination.Write(data.Span), ct);
+    }
+
+    /// <summary>Lit séparément les flux zlib d'une entrée, sans concaténer les flux de pages RAGE.</summary>
+    public static void ReadInflatedStreams(string archivePath, Rpf9Entry e, Action<ReadOnlyMemory<byte>> onStream, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(onStream);
+        if (e.Kind == EntryKind.Awc && e.StreamCount == 0)
+            throw new InvalidOperationException("An uncompressed AWC entry does not contain zlib streams.");
+        if (e.Offset < 0 || e.EndOffset <= e.Offset)
+            throw new InvalidDataException("Plage d'entrée RPF9 invalide.");
+
+        using var h = File.OpenHandle(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var buf = new byte[(int)Math.Min(Math.Max(e.CompressedSize + 16, 16), 64 << 20)];
         long pos = e.Offset;
         while (pos < e.EndOffset)
         {
             ct.ThrowIfCancellationRequested();
-            int n = RandomAccess.Read(h, buf.AsSpan(0, (int)Math.Min(buf.Length, e.EndOffset - pos + 16)), pos);
+            int readSize = (int)Math.Min(buf.Length, e.EndOffset - pos + 16);
+            int n = RandomAccess.Read(h, buf.AsSpan(0, readSize), pos);
             if (!ZlibInflater.TryInflate(buf, 0, n, 256 << 20, out var data, out int len, out int used))
                 throw new InvalidDataException($"Flux zlib invalide à 0x{pos:X}.");
-            destination.Write(data, 0, len);
+            onStream(data.AsMemory(0, len));
             pos = (pos + used + 15) & ~15L;
         }
     }
