@@ -32,7 +32,15 @@ public readonly record struct RagePointer(RagePage Page, int Offset)
         return true;
     }
 
-    public ulong ToRaw() => (Page == RagePage.System ? SystemSpace : GraphicsSpace) | (uint)Offset;
+    /// <summary>Vrai si <see cref="Offset"/> tient sur 28 bits (0 à <see cref="OffsetMask"/>) : seul cas où <see cref="ToRaw"/> redonne un vrai pointeur.</summary>
+    public bool IsValid => Offset >= 0 && Offset <= OffsetMask;
 
-    public override string ToString() => $"0x{ToRaw():X8}";
+    /// <summary>Valeur 32 bits du pointeur. Refuse un offset hors des 28 bits plutôt que de produire une valeur qui changerait de page ou n'en désignerait aucune.</summary>
+    public ulong ToRaw()
+    {
+        if (!IsValid) throw new InvalidOperationException($"Offset {Offset} hors des 28 bits d'un pointeur RAGE (0 à 0x{OffsetMask:X}).");
+        return (Page == RagePage.System ? SystemSpace : GraphicsSpace) | (uint)Offset;
+    }
+
+    public override string ToString() => IsValid ? $"0x{ToRaw():X8}" : $"{Page}:{Offset} (hors des 28 bits)";
 }
