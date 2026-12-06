@@ -7,6 +7,7 @@ Console.WriteLine("== RPF7 (intégrité, entrées anormales, fuzz) =="); Rpf7Tes
 Console.WriteLine("== Ressources RAGE (pages système et graphique) =="); RageResourceTests.Run();
 Console.WriteLine("== RPF9 (cache d'index, archive tronquée) =="); Rpf9RobustnessTests.Run();
 Console.WriteLine("== RPF9 (règles de jointure, noms internes) =="); Rpf9EntryInfoTests.Run();
+Console.WriteLine("== RPF9 (conformité sur archive réelle, si GTAALL_SAMPLES_DIR) =="); Rpf9ConformanceTests.Run();
 Console.WriteLine("== Inflateur (différentiel) =="); ZlibDifferentialTests.Run();
 Console.WriteLine("== RBF et PSO =="); StructuredBinaryTests.Run();
 Console.WriteLine("== Modèles 3D =="); ModelTests.Run();

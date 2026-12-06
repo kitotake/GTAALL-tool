@@ -11,7 +11,7 @@ using static T;
 /// </summary>
 static class RageResourceTests
 {
-    static byte[] Zlib(byte[] data)
+    internal static byte[] Zlib(byte[] data)
     {
         using var buffer = new MemoryStream();
         using (var z = new ZLibStream(buffer, CompressionLevel.SmallestSize, true)) z.Write(data);
@@ -19,7 +19,7 @@ static class RageResourceTests
     }
 
     /// <summary>Flux de motif croissant (aucun pointeur par accident : jamais quatre octets nuls de suite), avec des u64 posés où l'on veut.</summary>
-    static byte[] Make(int length, byte pattern, params (int At, ulong Value)[] u64)
+    internal static byte[] Make(int length, byte pattern, params (int At, ulong Value)[] u64)
     {
         var bytes = new byte[length];
         for (int i = 0; i < length; i++) bytes[i] = (byte)(pattern + i);
@@ -28,7 +28,7 @@ static class RageResourceTests
     }
 
     /// <summary>Premier flux d'une ressource : repère « 0DRP » à +0x10 (écrit « PRD0 » sur disque), pointeur de carte de pages à +0x08.</summary>
-    static byte[] Head(int length, byte pattern, params (int At, ulong Value)[] u64)
+    internal static byte[] Head(int length, byte pattern, params (int At, ulong Value)[] u64)
     {
         var bytes = Make(length, pattern, u64);
         "0DRP"u8.CopyTo(bytes.AsSpan(0x10, 4));
@@ -44,7 +44,7 @@ static class RageResourceTests
     }
 
     /// <summary>Archive RPF9 synthétique : en-tête de 0x40 octets, données dès 0x1000, flux zlib alignés sur 16 octets, ressources à « 4 Kio + 0x10 ».</summary>
-    static string Archive(string path, (byte[][] Streams, bool Resource)[] entries)
+    internal static string Archive(string path, (byte[][] Streams, bool Resource)[] entries)
     {
         var archive = new MemoryStream();
         var header = new byte[0x40];
