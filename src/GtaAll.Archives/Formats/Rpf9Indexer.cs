@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Text;
+
 namespace GtaAll.Core.Formats;
 
 public sealed record IndexProgress(long Position, long Length, long Streams, long Entries, string? Phase = null);
@@ -98,15 +101,23 @@ public static class Rpf9Indexer
                 bool looksLikeStart = kind != EntryKind.Bin;
                 bool resourceMisaligned = (kind == EntryKind.Resource || kind == EntryKind.RageObj) && (at & 0xFFF) != 0x10;
                 bool awcBetween = HasLiveAwcIn(awcs, awcDead, prevEnd, at);
-                bool join = cur != null && !awcBetween && (prevFull || !looksLikeStart || resourceMisaligned);
+                // Règles de jointure (bit 1 : flux précédent plein ; bit 2 : début non reconnaissable ; bit 4 : ressource mal alignée).
+                int rules = (prevFull ? 1 : 0) | (!looksLikeStart ? 2 : 0) | (resourceMisaligned ? 4 : 0);
+                bool join = cur != null && !awcBetween && rules != 0;
 
                 if (join)
                 {
                     cur!.EndOffset = end; cur.InflatedSize += outLen; cur.StreamCount++;
+                    cur.JoinRules |= rules;
+                    idx.JoinsByRule[(rules & 1) != 0 ? 0 : (rules & 2) != 0 ? 1 : 2]++;   // une jointure compte une fois : règle principale
                 }
                 else
                 {
-                    cur = new Rpf9Entry { Offset = at, EndOffset = end, InflatedSize = outLen, StreamCount = 1, Kind = kind, Head = head };
+                    cur = new Rpf9Entry
+                    {
+                        Offset = at, EndOffset = end, InflatedSize = outLen, StreamCount = 1, Kind = kind, Head = head,
+                        InternalName = kind is EntryKind.Resource or EntryKind.RageObj ? TryReadInternalName(data, outLen) : null
+                    };
                     idx.Entries.Add(cur);
                 }
                 prevFull = outLen == 65536;
@@ -159,6 +170,40 @@ public static class Rpf9Indexer
     }
 
     private static long Align16(long v) => (v + 15) & ~15L;
+
+    private const int InternalNamePointerOffset = 0xA8;
+    private const int MaxInternalNameLength = 120;
+
+    /// <summary>
+    /// Nom interne d'une ressource (fiche P9-1) : u64 à +0xA8 de la page système = pointeur 0x5… vers une chaîne ASCII terminée par NUL de la
+    /// forme « nom.#xx » (#dr, #td, #ft…). Description tierce, non confirmée par le code du jeu : non vérifié sur échantillon réel. Seul le
+    /// premier flux (déjà décompressé pour la classification) est lu ; un nom situé dans un flux système supplémentaire reste inconnu.
+    /// Tout ce qui ne ressemble pas exactement à un nom est refusé : mieux vaut aucun nom qu'un faux nom.
+    /// </summary>
+    private static string? TryReadInternalName(byte[] data, int length)
+    {
+        if (length < InternalNamePointerOffset + 8) return null;
+        ulong pointer = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(InternalNamePointerOffset, 8));
+        if (pointer > uint.MaxValue || (pointer >> 28) != 5) return null;
+        int start = (int)(pointer & 0x0FFFFFFF);
+        if (start >= length) return null;
+
+        int limit = Math.Min(length, start + MaxInternalNameLength + 1);
+        int end = start;
+        while (end < limit && data[end] != 0) end++;
+        if (end == limit) return null;                       // pas de terminateur dans la limite
+        for (int i = start; i < end; i++)
+            if (data[i] < 0x20 || data[i] > 0x7E) return null;
+
+        string name = Encoding.ASCII.GetString(data, start, end - start);
+        int hash = name.LastIndexOf(".#", StringComparison.Ordinal);
+        if (hash < 1) return null;
+        int suffix = name.Length - hash - 2;
+        if (suffix is < 2 or > 3) return null;
+        for (int i = hash + 2; i < name.Length; i++)
+            if (name[i] is < 'a' or > 'z') return null;
+        return name;
+    }
 
     // Les AWC sont triés par offset croissant (ordre de découverte).
     private static int LowerBound(List<Rpf9Entry> awcs, long offset)

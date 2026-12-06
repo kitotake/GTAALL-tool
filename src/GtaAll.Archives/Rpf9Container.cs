@@ -41,7 +41,7 @@ public sealed class Rpf9Container : IResourceContainer
             _items.Add(new ResourceItem(name, name, false)
             {
                 Size = e.InflatedSize, PackedSize = e.CompressedSize,
-                Detail = e.StreamCount > 1 ? $"{e.StreamCount} flux · offset 0x{e.Offset:X}" : $"offset 0x{e.Offset:X}",
+                Detail = DetailOf(e),
                 Tag = tag, Category = cat, TypeLabel = label, IsClassified = true
             });
         }
@@ -55,7 +55,27 @@ public sealed class Rpf9Container : IResourceContainer
             : _items.Count == 0
             ? "Aucune entrée trouvée : l'archive est peut-être entièrement chiffrée (la table des matières n'est pas déchiffrée)."
             : $"{_items.Count:N0} entrée(s) retrouvées par repérage des flux zlib{(awc > 0 ? $" et de {awc:N0} AWC non compressé(s) (signature ADAT)" : "")}. Noms d'origine indisponibles (table des matières chiffrée)."
-              + (index.Warnings.Count > 0 ? " " + string.Join(" ", index.Warnings) : "");
+              + (index.Warnings.Count > 0 ? " " + string.Join(" ", index.Warnings) : "")
+              + JoinSummary(index);
+    }
+
+    /// <summary>Compteur de jointures par règle : rend visible la part d'heuristique dans le découpage en entrées (fiche P9-4).</summary>
+    private static string JoinSummary(Rpf9Index index)
+    {
+        if (index.JoinsByRule is not { Length: 3 } joins || joins.Sum() == 0) return "";
+        return $" {joins.Sum():N0} flux joint(s) à l'entrée précédente par heuristique (règle 1, flux précédent de 64 Kio : {joins[0]:N0} ; "
+             + $"règle 2, début non reconnaissable : {joins[1]:N0} ; règle 3, ressource hors « 4 Kio + 0x10 » : {joins[2]:N0}) : deux fichiers distincts peuvent avoir été fusionnés.";
+    }
+
+    /// <summary>Nom interne (s'il est connu), nombre de flux, règle de jointure (heuristique visible) puis offset, séparés par « · ».</summary>
+    private static string DetailOf(Rpf9Entry e)
+    {
+        var parts = new List<string>(4);
+        if (e.InternalName is { } internalName) parts.Add(internalName);
+        if (e.StreamCount > 1) parts.Add($"{e.StreamCount} flux");
+        if (e.JoinedBy is { } joinedBy) parts.Add($"jointe par {joinedBy}");
+        parts.Add($"offset 0x{e.Offset:X}");
+        return string.Join(" · ", parts);
     }
 
     /// <summary>toc_end relevé dans l'en-tête de l'index, ou null s'il est absent ou illisible.</summary>

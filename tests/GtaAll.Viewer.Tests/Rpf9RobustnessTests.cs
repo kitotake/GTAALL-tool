@@ -99,6 +99,8 @@ static class Rpf9RobustnessTests
             ("une entrée sans Head", i => i.Entries = new List<Rpf9Entry> { new() { Offset = 0x1000, EndOffset = 0x1010, Head = null! } }),
             ("HeaderFields = null", i => i.HeaderFields = null!),
             ("Warnings = null", i => i.Warnings = null!),
+            ("JoinsByRule = null", i => i.JoinsByRule = null!),
+            ("JoinsByRule de longueur 1", i => i.JoinsByRule = new long[1]),
         })
         {
             IndexCache.Save(cacheDir, Matching(corrupt));
