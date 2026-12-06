@@ -3,8 +3,12 @@ using GtaAll.Core.Media;
 
 namespace GtaAll.Models;
 
-/// <summary>Résultat d'une lecture : le maillage, le nom précis du format, l'axe vertical probable et une remarque éventuelle.</summary>
-internal sealed record ParseResult(MeshData Mesh, string FormatDetail, bool ZUp, string? Note = null);
+/// <summary>
+/// Résultat d'une lecture : le maillage, le nom précis du format, l'axe vertical probable et une remarque éventuelle.
+/// <paramref name="Unread"/> : éléments présents dans le fichier mais jamais lus (textures, animations, peaux…), pour que l'utilisateur sache
+/// que le modèle affiché ou converti est simplifié ; null s'il n'y en a pas.
+/// </summary>
+internal sealed record ParseResult(MeshData Mesh, string FormatDetail, bool ZUp, string? Note = null, string? Unread = null);
 
 /// <summary>Lecture de texte ASCII sur des octets, sans allocation par ligne ni par nombre.</summary>
 internal ref struct LineReader

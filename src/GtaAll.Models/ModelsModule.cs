@@ -88,6 +88,7 @@ public sealed class ModelHandler : IResourceHandler
             new("Volume (si le modèle est fermé)", $"{Math.Abs(m.SignedVolume()):0.###}")
         };
         if (res.Note != null) props.Add(new("Remarque", res.Note));
+        if (res.Unread != null) props.Add(new("Éléments non lus", $"{res.Unread} : présents dans le fichier, ignorés par l'aperçu et par la conversion"));
         if (m.TriangleCount > MeshLimits.MaxPreviewTriangles)
             return new InfoContent($"Modèle trop lourd pour l'aperçu 3D ({m.TriangleCount:N0} triangles, limite {MeshLimits.MaxPreviewTriangles:N0}). La conversion et l'export restent possibles.", props);
         return new ModelContent(m.WithNormals(), res.ZUp, props);

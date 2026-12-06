@@ -7,7 +7,7 @@ namespace GtaAll.Models;
 
 /// <summary>
 /// PLY : ASCII, binaire petit-boutiste et gros-boutiste ; tous les types numériques ; éléments et propriétés inconnus ignorés ;
-/// faces à n côtés triangulées en éventail. Les couleurs et les coordonnées de texture ne sont pas lues.
+/// faces à n côtés triangulées en éventail. Les couleurs et les coordonnées de texture ne sont pas lues : leur présence est signalée.
 /// </summary>
 internal static class PlyFormat
 {
@@ -108,7 +108,7 @@ internal static class PlyFormat
         if (indices.Count == 0) throw new InvalidDataException("PLY sans face (nuage de points) : rien à afficher en 3D.");
         var mesh = new MeshData(positions, indices.ToArray(), normals);
         string kind = ascii ? "PLY ASCII" : little ? "PLY binaire (petit-boutiste)" : "PLY binaire (gros-boutiste)";
-        return new ParseResult(mesh, kind, ZUp: true, skippedFaces > 0 ? $"{skippedFaces} face(s) de moins de 3 sommets ignorée(s)." : null);
+        return new ParseResult(mesh, kind, ZUp: true, skippedFaces > 0 ? $"{skippedFaces} face(s) de moins de 3 sommets ignorée(s)." : null, DetectUnread(elems));
     }
 
     private static void SkipList(Cursor c, Prop p)
@@ -119,6 +119,24 @@ internal static class PlyFormat
     }
 
     private static int IndexOf(byte[] d, ReadOnlySpan<byte> pat) => d.AsSpan().IndexOf(pat);
+
+    /// <summary>Couleurs et coordonnées de texture déclarées dans l'en-tête, jamais lues (fiche M-3).</summary>
+    private static string? DetectUnread(List<Elem> elements)
+    {
+        var colorNames = new HashSet<string> { "red", "green", "blue", "alpha", "diffuse_red", "diffuse_green", "diffuse_blue" };
+        var uvNames = new HashSet<string> { "s", "t", "u", "v", "texture_u", "texture_v", "texture_s", "texture_t", "texcoord" };
+        bool colors = false, uv = false;
+        foreach (var element in elements)
+            foreach (var property in element.Props)
+            {
+                if (element.Name == "vertex" && colorNames.Contains(property.Name)) colors = true;
+                if (uvNames.Contains(property.Name)) uv = true;
+            }
+        var found = new List<string>();
+        if (uv) found.Add("coordonnées de texture");
+        if (colors) found.Add("couleurs par sommet");
+        return found.Count == 0 ? null : string.Join(", ", found);
+    }
 
     /// <summary>Lecteur séquentiel de valeurs numériques, ASCII ou binaires dans l'un ou l'autre ordre d'octets.</summary>
     private sealed class Cursor
