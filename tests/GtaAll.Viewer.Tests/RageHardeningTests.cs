@@ -426,6 +426,13 @@ static class RageHardeningTests
                 Console.WriteLine($"  [INFO] relecture de 16 000 flux : {scale.Elapsed.TotalMilliseconds:N0} ms");
                 Check(read.Count == 16000 && scale.Elapsed < TimeSpan.FromSeconds(3),
                     "RAGE durcissement : 16 000 flux relus en moins de 3 s (coût proportionnel à la taille de chaque flux, pas à celle du reste de l'entrée)");
+
+                // Le même parcours sert l'export brut (Rpf9Exporter.CopyEntryTo) et la source de pages RAGE : il doit être linéaire pour eux aussi.
+                var export = Stopwatch.StartNew();
+                Rpf9Exporter.CopyEntryTo(manyPath, manyEntry, Stream.Null, default);
+                export.Stop();
+                Console.WriteLine($"  [INFO] export brut de 16 000 flux : {export.Elapsed.TotalMilliseconds:N0} ms");
+                Check(export.Elapsed < TimeSpan.FromSeconds(3), "RPF9 export brut (Rpf9Exporter.CopyEntryTo) : 16 000 flux exportés en moins de 3 s (même parcours linéaire)");
             }
 
             // L'index annonce 10 flux, le fichier en contient 1 500 : refus attendu, idéalement dès le 11e flux.
@@ -511,6 +518,14 @@ static class RageHardeningTests
                     Check(read.Count == 1 && read[0].AsSpan().SequenceEqual(data), "RAGE durcissement : flux compressé > 64 Mio relu intégralement");
                 }
                 catch (Exception e) { Check(false, "RAGE durcissement : flux compressé > 64 Mio relu intégralement (exception : " + e.GetType().Name + " : " + e.Message + ")"); }
+                try
+                {
+                    using var exported = new MemoryStream(data.Length);
+                    Rpf9Exporter.CopyEntryTo(path, entry, exported, default);
+                    Check(exported.Length == data.Length && exported.GetBuffer().AsSpan(0, data.Length).SequenceEqual(data),
+                        "RPF9 export brut : flux compressé > 64 Mio exporté intégralement (l'export partageait le plafond de 64 Mio)");
+                }
+                catch (Exception e) { Check(false, "RPF9 export brut : flux compressé > 64 Mio exporté intégralement (exception : " + e.GetType().Name + " : " + e.Message + ")"); }
             }
 
             // 8.2 Un flux qui se décompresse en plus de 256 Mio (bombe de zéros) : refus propre, jamais d'OutOfMemoryException.

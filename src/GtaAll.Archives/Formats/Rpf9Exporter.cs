@@ -40,7 +40,22 @@ public static class Rpf9Exporter
         ReadInflatedStreams(archivePath, e, data => destination.Write(data.Span), ct);
     }
 
-    /// <summary>Lit séparément les flux zlib d'une entrée, sans concaténer les flux de pages RAGE.</summary>
+    /// <summary>Plafond d'un flux décompressé (celui de l'indexeur).</summary>
+    private const int MaxInflatedStream = 256 << 20;
+    /// <summary>
+    /// Plafond d'un flux compressé : sa taille décompressée maximale plus la marge d'un flux presque incompressible (blocs « stockés »,
+    /// quelques octets par bloc). Un tampon fixe de 64 Mio rejetait comme « invalide » un flux valide plus gros.
+    /// </summary>
+    private const int MaxCompressedStream = MaxInflatedStream + (MaxInflatedStream >> 10) + 4096;
+    private const int InitialWindow = 64 << 10;     // taille d'un bloc compressé habituel (règle de jointure n°1 de l'indexeur)
+    private const int MinWindow = 4096;
+
+    /// <summary>
+    /// Lit séparément les flux zlib d'une entrée, sans concaténer les flux de pages RAGE.
+    /// La fenêtre de lecture suit la taille des flux (celle des précédents, puis elle double seulement si un flux ne tient pas dedans) :
+    /// le coût est proportionnel à la taille de l'entrée. Avec un tampon couvrant « tout le reste de l'entrée » à chaque flux, il était
+    /// quadratique (mesuré : 2,1 s pour 50 Mio en blocs de 64 Kio, 8,5 s pour 100 Mio).
+    /// </summary>
     public static void ReadInflatedStreams(string archivePath, Rpf9Entry e, Action<ReadOnlyMemory<byte>> onStream, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(onStream);
@@ -50,17 +65,33 @@ public static class Rpf9Exporter
             throw new InvalidDataException("Plage d'entrée RPF9 invalide.");
 
         using var h = File.OpenHandle(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var buf = new byte[(int)Math.Min(Math.Max(e.CompressedSize + 16, 16), 64 << 20)];
+        byte[] buf = Array.Empty<byte>();
         long pos = e.Offset;
+        // Première fenêtre : le double de la taille moyenne d'un flux d'après l'index (une entrée à un seul gros flux se lit d'un coup).
+        int window = e.StreamCount > 0
+            ? (int)Math.Clamp(2L * ((e.EndOffset - e.Offset) / e.StreamCount), MinWindow, MaxCompressedStream)
+            : InitialWindow;
         while (pos < e.EndOffset)
         {
             ct.ThrowIfCancellationRequested();
-            int readSize = (int)Math.Min(buf.Length, e.EndOffset - pos + 16);
-            int n = RandomAccess.Read(h, buf.AsSpan(0, readSize), pos);
-            if (!ZlibInflater.TryInflate(buf, 0, n, 256 << 20, out var data, out int len, out int used))
-                throw new InvalidDataException($"Flux zlib invalide à 0x{pos:X}.");
+            byte[] data;
+            int len, used;
+            while (true)
+            {
+                long available = e.EndOffset - pos + 16;
+                int want = (int)Math.Min(Math.Min(available, MaxCompressedStream), window);
+                if (buf.Length < want) buf = new byte[want];
+                int n = RandomAccess.Read(h, buf.AsSpan(0, want), pos);
+                if (ZlibInflater.TryInflate(buf, 0, n, MaxInflatedStream, out data, out len, out used)) break;
+                if (n < want || want >= available) throw new InvalidDataException($"Flux zlib invalide à 0x{pos:X}.");
+                if (want >= MaxCompressedStream)
+                    throw new InvalidDataException($"Flux à 0x{pos:X} invalide, ou de plus de {MaxCompressedStream >> 20:N0} Mio compressés (limite).");
+                window = (int)Math.Min(window * 2L, MaxCompressedStream);
+            }
+            if (used <= 0) throw new InvalidDataException($"Flux zlib à 0x{pos:X} sans progression : archive refusée.");
             onStream(data.AsMemory(0, len));
             pos = (pos + used + 15) & ~15L;
+            window = (int)Math.Clamp(2L * used, MinWindow, MaxCompressedStream);
         }
     }
 }
