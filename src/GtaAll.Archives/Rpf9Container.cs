@@ -34,7 +34,9 @@ public sealed class Rpf9Container : IResourceContainer
                 EntryKind.Awc => (ResourceCategory.Audio, "AWC"),
                 _ => (ResourceCategory.Other, "Binaire")
             };
-            var tag = e.Kind == EntryKind.RageObj ? new Rpf9RageResourceSource(_path, e) : e;
+            // « object » et non « var » : Rpf9RageResourceSource et Rpf9Entry n'ont aucune conversion entre eux, donc l'opérateur ?: n'a pas de type
+            // naturel (CS0173). Avec « object » pour cible, chaque branche se convertit en object.
+            object tag = e.Kind == EntryKind.RageObj ? new Rpf9RageResourceSource(_path, e) : e;
             _items.Add(new ResourceItem(name, name, false)
             {
                 Size = e.InflatedSize, PackedSize = e.CompressedSize,
