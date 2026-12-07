@@ -5,6 +5,7 @@ Console.WriteLine("== Indexeur RPF9 (régressions) =="); Rpf9IndexerTests.Run();
 Console.WriteLine("== RPF9 / GTA VI (pages et modèles statiques) =="); Rpf9ModelTests.Run();
 Console.WriteLine("== RPF7 (intégrité, entrées anormales, fuzz) =="); Rpf7Tests.Run();
 Console.WriteLine("== Ressources RAGE (pages système et graphique) =="); RageResourceTests.Run();
+Console.WriteLine("== Ressources RAGE (durcissement) =="); RageHardeningTests.Run();
 Console.WriteLine("== RPF9 (cache d'index, archive tronquée) =="); Rpf9RobustnessTests.Run();
 Console.WriteLine("== RPF9 (règles de jointure, noms internes) =="); Rpf9EntryInfoTests.Run();
 Console.WriteLine("== RPF9 (conformité sur archive réelle, si GTAALL_SAMPLES_DIR) =="); Rpf9ConformanceTests.Run();

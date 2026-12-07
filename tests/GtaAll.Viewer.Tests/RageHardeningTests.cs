@@ -6,19 +6,23 @@ using GtaAll.Rage.Resources;
 using static T;
 
 // =====================================================================================================================
-// STATUT : NON COMPILÉ ET NON EXÉCUTÉ (aucun SDK .NET ni accès au dépôt dans l'environnement de rédaction).
-// Écrit d'après les signatures visibles dans rage-series.mbox et le harnais existant de RageResourceTests
-// (`using static T; Check(bool, string); TempDir(nom)`, Rpf9Indexer.Build(..., findRawAwc: false)).
-// Les tests de la section « corrections » doivent ÉCHOUER sur le code des patchs 1 à 5 et RÉUSSIR avec le patch 6 : c'est le résultat
-// ATTENDU d'après la lecture du code, pas un résultat observé. À confirmer en les lançant avant et après le patch 6.
+// STATUT : compilé et exécuté (SDK .NET 10.0.115, Linux, NVorbis/Concentus construits par tools/sandbox-setup.sh).
+// Écrit d'abord sans dépôt ni compilateur, d'après les signatures de rage-series.mbox ; vérifié ensuite sur le dépôt réel :
+//   - contre le code des patchs 1 à 5 (constantes MaxChainedStreams, MaxTrackedPointers et MaxTotalBytes remplacées par leurs valeurs
+//     pour que le fichier compile) : 7 échecs, tous dans les sections « durcissement » et « correction » (note d'ambiguïté, ToRaw,
+//     faux pointeur défait, chaîne limitée, pointeurs en surnombre, StreamCount = int.MaxValue -> OutOfMemoryException) ;
+//     avec GTAALL_HEAVY_TESTS=1, un flux de 70 Mio compressés était rejeté comme « invalide » : 2 échecs de plus sur les cas lourds
+//     en ne remplaçant que Rpf9EntryStreams ;
+//   - contre le code du patch 6 : 0 échec (816 vérifications, 821 avec les cas lourds).
 //
 // PORTÉE : toutes les données sont SYNTHÉTIQUES. Ces tests vérifient la robustesse et le comportement du code face à des
 // entrées pièges ; ils ne prouvent AUCUNE compatibilité avec les archives de GTA VI.
 //
 // Conventions :
 //   Check(...)  = invariant qui doit tenir : un échec casse la suite.
-//   Known(...)  = limite ou défaut identifié par analyse statique : affiche [OK] ou [LIMITE CONNUE], ne casse pas la suite.
-//                 Quand le code est corrigé, remplacer Known par Check.
+//   Known(...)  = limite connue ou mesure de temps, informative : affiche [OK] ou [LIMITE CONNUE], ne casse pas la suite.
+//                 Les mesures de temps y restent (une machine chargée ne doit pas casser la suite) ; la lecture quadratique est
+//                 gardée par un Check à échelle plus grande (16 000 flux, borne de 3 s).
 //   Les cas qui allouent des centaines de Mio ne tournent que si GTAALL_HEAVY_TESTS=1.
 //
 // Enregistrement dans tests/GtaAll.Viewer.Tests/Program.cs, à la suite de RageResourceTests :
@@ -346,7 +350,7 @@ static class RageHardeningTests
             long middle = entry.Offset + (entry.EndOffset - entry.Offset) / 2;
             for (int i = 0; i < 8; i++) corrupted[middle + i] ^= 0xFF;
             File.WriteAllBytes(path, corrupted);
-            Known(Throws<InvalidDataException>(() => Rpf9EntryStreams.Read(path, entry)),
+            Check(Throws<InvalidDataException>(() => Rpf9EntryStreams.Read(path, entry)),
                 "RAGE durcissement : flux zlib corrompu détecté (" + Describe(() => Rpf9EntryStreams.Read(path, entry)) + ")");
 
             // Entrées d'index aberrantes.
@@ -401,6 +405,28 @@ static class RageHardeningTests
             Check(streams.Count == 1500, "RAGE durcissement : 1 500 flux relus un à un");
             Console.WriteLine($"  [INFO] relecture de 1 500 flux : {timer.Elapsed.TotalMilliseconds:N0} ms");
             Known(timer.Elapsed < TimeSpan.FromSeconds(2), "relecture de 1 500 flux de 1 Kio en moins de 2 s (lecture en O(n²) si le tampon couvre toute l'entrée)");
+
+            // Garde du coût à une échelle où la lecture quadratique se voit : 16 000 flux de 1 Kio (16 Mo). Avec un tampon couvrant tout le reste
+            // de l'entrée à chaque flux, l'ancien lecteur relisait environ 130 Go (mesuré : 123 ms pour 1 500 flux, 2,9 s pour 8 000, plus de 10 s
+            // pour 16 000) ; la fenêtre adaptative lit quelques Mo (mesuré : 208 ms pour 8 000 flux).
+            {
+                var many = new byte[16000][];
+                var generator = new Random(11);
+                for (int i = 0; i < many.Length; i++)
+                {
+                    var data = new byte[1024];
+                    generator.NextBytes(data);
+                    many[i] = Zlib(data);
+                }
+                string manyPath = Path.Combine(dir, "many16000.rpf");
+                var manyEntry = WriteRaw(manyPath, many, 16000 * 1024);
+                var scale = Stopwatch.StartNew();
+                var read = Rpf9EntryStreams.Read(manyPath, manyEntry);
+                scale.Stop();
+                Console.WriteLine($"  [INFO] relecture de 16 000 flux : {scale.Elapsed.TotalMilliseconds:N0} ms");
+                Check(read.Count == 16000 && scale.Elapsed < TimeSpan.FromSeconds(3),
+                    "RAGE durcissement : 16 000 flux relus en moins de 3 s (coût proportionnel à la taille de chaque flux, pas à celle du reste de l'entrée)");
+            }
 
             // L'index annonce 10 flux, le fichier en contient 1 500 : refus attendu, idéalement dès le 11e flux.
             var lying = new Rpf9Entry { Offset = entry.Offset, EndOffset = entry.EndOffset, StreamCount = 10, InflatedSize = entry.InflatedSize };
