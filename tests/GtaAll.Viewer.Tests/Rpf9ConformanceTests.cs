@@ -1,3 +1,4 @@
+using GtaAll.Archives;
 using GtaAll.Core.Formats;
 using GtaAll.Core.IO;
 using GtaAll.Core.Settings;
@@ -8,7 +9,8 @@ using static T;
 /// Conformité RPF9 sur archive réelle (fiche P9-10). Tous les autres tests RPF9 sont synthétiques : ils prouvent la cohérence du code avec
 /// lui-même, pas avec les fichiers du jeu. Ici, si GTAALL_SAMPLES_DIR désigne un dossier contenant un .rpf RPF9, le plus petit est examiné
 /// (en-tête, index, tailles décompressées, découpage des ressources en pages) et un rapport dit explicitement « vérifié sur fichier réel » ou
-/// « non vérifié ». Les écarts sont consignés dans le rapport, ils ne font pas échouer la suite ; rien n'est écrit dans le dossier des sources.
+/// « non vérifié ». Le dépôt contient deux découpeurs de pages RAGE (Rpf9RageResourceSource et GtaAll.Rage.RageResourceSplitter) fondés sur des
+/// heuristiques différentes : le rapport les compare ressource par ressource, et le découpage n'est « vérifié » que s'ils concordent. Les écarts sont consignés dans le rapport, ils ne font pas échouer la suite ; rien n'est écrit dans le dossier des sources.
 /// Variables : GTAALL_SAMPLES_DIR (dossier d'échantillons), GTAALL_SAMPLES_MAX_MB (taille maximale examinée, 512 par défaut),
 /// GTAALL_REPORT_DIR (dossier du rapport, dossier temporaire par défaut).
 /// </summary>
@@ -67,8 +69,9 @@ static class Rpf9ConformanceTests
         }
 
         // 3. tailles : chaque entrée échantillonnée est relue flux par flux ; le lecteur refuse un nombre de flux ou une taille différents de l'index
-        int examined = 0, withExtra = 0, withPageMap = 0, withNotes = 0, readOk = 0, readBad = 0;
+        int examined = 0, withExtra = 0, withPageMap = 0, withNotes = 0, readOk = 0, readBad = 0, agreeing = 0;
         var pageNotes = new List<string>();
+        var divergences = new List<string>();
         if (index != null && index.Entries.Count > 0)
         {
             var reported = new HashSet<long>();
@@ -96,6 +99,8 @@ static class Rpf9ConformanceTests
                 catch (Exception ex) when (ex is not OperationCanceledException) { Reject(entry, ex); continue; }
                 var pages = RageResourceSplitter.Split(streams);
                 examined++;
+                if (CompareWithRepositorySource(path, entry, streams, pages) is { } divergence) divergences.Add(divergence);
+                else agreeing++;
                 if (pages.SystemStreamCount > 1) withExtra++;
                 if (pages.PageMapOffset != null) withPageMap++;
                 if (pages.Notes.Count > 0)
@@ -105,6 +110,8 @@ static class Rpf9ConformanceTests
                 }
             }
             lines.Add($"Ressources RAGE examinées : {examined:N0} sur {resources.Count:N0} ; avec flux système supplémentaire : {withExtra:N0} ; carte de pages repérée : {withPageMap:N0}/{examined:N0} ; avec incohérences : {withNotes:N0}");
+            lines.Add($"Concordance avec Rpf9RageResourceSource (autre découpeur du dépôt) : {agreeing:N0}/{examined:N0} identiques ; {divergences.Count:N0} divergence(s)");
+            foreach (var divergence in divergences.Take(5)) lines.Add("Divergence de découpage : " + divergence);
             foreach (var note in pageNotes.Take(8)) lines.Add("Incohérence de pages : " + note);
         }
         foreach (var deviation in deviations.Take(10)) lines.Add("ÉCART : " + deviation);
@@ -112,9 +119,10 @@ static class Rpf9ConformanceTests
 
         // 5. verdict, dans les mots demandés par la fiche
         bool container = header != null && deviations.Count == 0 && index is { Entries.Count: > 0 };
-        bool pagesOk = container && examined > 0 && withNotes == 0 && withPageMap == examined;
+        bool pagesOk = container && examined > 0 && withNotes == 0 && withPageMap == examined && divergences.Count == 0;
         string pagesReason = examined == 0 ? "aucune ressource RAGE exploitable dans l'échantillon"
             : withNotes > 0 ? $"{withNotes:N0} ressource(s) sur {examined:N0} avec incohérences"
+            : divergences.Count > 0 ? $"{divergences.Count:N0} ressource(s) sur {examined:N0} où Rpf9RageResourceSource découpe autrement (deux heuristiques en désaccord : aucune n'est confirmée)"
             : $"carte de pages non repérée dans {examined - withPageMap:N0} ressource(s) sur {examined:N0}";
         if (realSample)
         {
@@ -131,6 +139,32 @@ static class Rpf9ConformanceTests
             lines.Add(pagesOk ? $"Découpage en pages (fichier synthétique) : OK sur {examined:N0} ressource(s)" : $"Découpage en pages (fichier synthétique) : écarts — {(container ? pagesReason : "conteneur incohérent")}");
         }
         return new Report(container, pagesOk, lines);
+    }
+
+    /// <summary>
+    /// Découpe la même ressource avec Rpf9RageResourceSource (le découpeur du dépôt) et compare à <paramref name="mine"/>. Renvoie null si les deux
+    /// concordent, sinon une description de l'écart : tailles des deux pages de chaque côté, et nombre d'incohérences de pointeurs sous chacun des
+    /// deux découpages (le découpage qui laisse le moins de pointeurs hors page est le plus plausible).
+    /// </summary>
+    internal static string? CompareWithRepositorySource(string path, Rpf9Entry entry, IReadOnlyList<byte[]> streams, GtaAll.Rage.Resources.RageResourcePages mine)
+    {
+        try
+        {
+            var theirs = new Rpf9RageResourceSource(path, entry).ReadPages(default);
+            if (theirs.SystemPage.Length == mine.SystemPage.Length && theirs.GraphicsPage.Length == mine.GraphicsPage.Length) return null;
+            long accumulated = 0;
+            int systemStreams = 0;
+            while (systemStreams < streams.Count && accumulated < theirs.SystemPage.Length) accumulated += streams[systemStreams++].Length;
+            string theirNotes = accumulated == theirs.SystemPage.Length
+                ? $"{RageResourceSplitter.Split(streams, systemStreams).Notes.Count} incohérence(s) de pointeurs"
+                : "frontière de page système hors des frontières de flux";
+            return $"0x{entry.Offset:X} : système/graphique chez Rpf9RageResourceSource {theirs.SystemPage.Length:X}/{theirs.GraphicsPage.Length:X} ({theirNotes}) ; "
+                 + $"chez RageResourceSplitter {mine.SystemPage.Length:X}/{mine.GraphicsPage.Length:X} ({mine.Notes.Count} incohérence(s) de pointeurs, {mine.SystemStreamCount} flux système)";
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or InvalidOperationException)
+        {
+            return $"0x{entry.Offset:X} : Rpf9RageResourceSource refuse la ressource ({ex.GetType().Name} : {ex.Message}) ; RageResourceSplitter la découpe en {mine.SystemPage.Length:X}/{mine.GraphicsPage.Length:X}";
+        }
     }
 
     /// <summary>Plus petit .rpf RPF9 (signature 9FPR) d'au plus <paramref name="maxBytes"/> octets sous <paramref name="directory"/>, ou null.</summary>
@@ -176,7 +210,7 @@ static class Rpf9ConformanceTests
     {
         // ---------------- le code du rapport, sur archives synthétiques ----------------
         var dir = TempDir("rpf9conf");
-        byte[] s0 = RageResourceTests.Head(0x40, 0x00, (0x08, 0x50000020), (0x18, 0x50000048), (0x20, 0x60000010));
+        byte[] s0 = RageResourceTests.Head(0x40, 0x00, (0x08, 0x50000020), (0x18, 0x50000048), (0x20, 0x60000010), (0x28, 0x50000050));  // deux pointeurs vers le flux 1 : les deux découpeurs l'absorbent
         byte[] s1 = RageResourceTests.Make(0x30, 0xA0, (0x08, 0x60000020));
         byte[] s2 = RageResourceTests.Make(0x30, 0x10);
         byte[] b0 = RageResourceTests.Head(0x30, 0x00, (0x08, 0x50000010));
@@ -191,6 +225,20 @@ static class Rpf9ConformanceTests
               && okReal.Lines.Any(l => l.StartsWith("Statut de la spécification : description tierce") && l.EndsWith("ne vaut que pour ce fichier.")), "RPF9 conformité : sur un fichier déclaré réel, le rapport emploie les mots « vérifié sur fichier réel » et précise que la spécification reste tierce");
         Check(ok.Lines.Any(l => l.StartsWith("Tailles : 3 entrée(s) relue(s)") && l.EndsWith("0 écart(s)")) && ok.Lines.Any(l => l.StartsWith("Jointures de flux par règle")) && ok.Lines.Any(l => l.StartsWith("Écart annoncé par la description tierce")),
             "RPF9 conformité : le rapport donne tailles, jointures et l'écart du compteur d'entrées de l'en-tête");
+
+        Check(ok.Lines.Any(l => l.StartsWith("Concordance avec Rpf9RageResourceSource") && l.Contains("2/2 identiques") && l.Contains("0 divergence(s)")) && !ok.Lines.Any(l => l.StartsWith("Divergence de découpage")),
+            "RPF9 conformité : les deux découpeurs du dépôt concordent sur l'archive saine, le rapport le dit");
+
+        // un seul pointeur vers le flux suivant : le seuil de Rpf9RageResourceSource est de deux, celui de RageResourceSplitter d'un -> désaccord à arbitrer
+        string split = RageResourceTests.Archive(Path.Combine(dir, "split.rpf"), new[] { (new[] { RageResourceTests.Head(0x40, 0x00, (0x08, 0x50000020), (0x18, 0x50000048)), s1, s2 }, true) });
+        var splitReport = Examine(split, realSample: true);
+        Check(splitReport.ContainerVerified && !splitReport.PagesVerified && splitReport.Lines.Any(l => l.StartsWith("Divergence de découpage : 0x") && l.Contains("chez Rpf9RageResourceSource 40/60") && l.Contains("chez RageResourceSplitter 70/30"))
+              && splitReport.Lines.Any(l => l.StartsWith("Découpage en pages RAGE : non vérifié — 1 ressource(s) sur 1 où Rpf9RageResourceSource découpe autrement")),
+            "RPF9 conformité : désaccord entre les deux découpeurs -> consigné avec les deux découpages, et le découpage reste « non vérifié »");
+        string refused = RageResourceTests.Archive(Path.Combine(dir, "refused.rpf"), new[] { (new[] { RageResourceTests.Head(0x40, 0x00, (0x08, 0x70000000)), s1 }, true) });
+        var refusedReport = Examine(refused, realSample: true);
+        Check(!refusedReport.PagesVerified && refusedReport.Lines.Any(l => l.StartsWith("Divergence de découpage : 0x") && l.Contains("Rpf9RageResourceSource refuse la ressource (InvalidDataException")),
+            "RPF9 conformité : une ressource refusée par Rpf9RageResourceSource (carte de pages invalide) est signalée comme divergence, sans exception");
 
         var stale = Rpf9Indexer.Build(good, null, default, findRawAwc: false);
         stale.Entries[0].InflatedSize += 1;
