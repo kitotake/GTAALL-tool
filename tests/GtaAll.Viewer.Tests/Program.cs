@@ -7,6 +7,7 @@ Console.WriteLine("== RPF7 (archives imbriquées) =="); Rpf7NestedTests.Run();
 Console.WriteLine("== RPF9 (grande échelle : fenêtre et tampon réutilisés) =="); Rpf9ScaleTests.Run();
 Console.WriteLine("== Indexeur RPF9 (régressions) =="); Rpf9IndexerTests.Run();
 Console.WriteLine("== RPF9 / GTA VI (pages et modèles statiques) =="); Rpf9ModelTests.Run();
+Console.WriteLine("== Drawables GTA VI (fuzz sur pages corrompues) =="); Gta6DrawableFuzzTests.Run();
 Console.WriteLine("== RPF7 (intégrité, entrées anormales, fuzz) =="); Rpf7Tests.Run();
 Console.WriteLine("== Ressources RAGE (pages système et graphique) =="); RageResourceTests.Run();
 Console.WriteLine("== Ressources RAGE (durcissement) =="); RageHardeningTests.Run();
