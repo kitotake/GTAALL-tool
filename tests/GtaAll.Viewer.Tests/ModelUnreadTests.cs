@@ -101,7 +101,7 @@ static class ModelUnreadTests
 
         var uv = Triangle();
         FirstPrimitive(uv)["attributes"]!.AsObject()["TEXCOORD_0"] = 0;
-        Check(PreviewGltf(uv).Unread!.StartsWith("coordonnées de texture (UV) :"), "glTF : TEXCOORD_0 -> « coordonnées de texture (UV) »");
+        Check(PreviewGltf(uv).Unread == null, "glTF : TEXCOORD_0 n'est plus un élément non lu (les coordonnées de texture sont lues depuis M-4)");
 
         var everything = Triangle();
         var attributes = FirstPrimitive(everything)["attributes"]!.AsObject();
@@ -110,7 +110,7 @@ static class ModelUnreadTests
         everything["images"] = JsonNode.Parse("""[ { "uri": "t.png" } ]""");
         everything["animations"] = JsonNode.Parse("""[ { "channels": [], "samplers": [] } ]""");
         var all = PreviewGltf(everything).Unread!;
-        var order = new[] { "coordonnées de texture (UV)", "textures", "animations", "peaux (squelette)", "cibles de morphing", "tangentes", "couleurs par sommet" };
+        var order = new[] { "textures", "animations", "peaux (squelette)", "cibles de morphing", "tangentes", "couleurs par sommet" };
         Check(order.All(all.Contains) && order.Select(o => all.IndexOf(o, StringComparison.Ordinal)).SequenceEqual(order.Select(o => all.IndexOf(o, StringComparison.Ordinal)).OrderBy(i => i)),
             "glTF : tous les éléments non lus sont cités, dans un ordre stable");
         var emptyArrays = Triangle();

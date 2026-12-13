@@ -7,8 +7,9 @@ namespace GtaAll.Models;
 
 /// <summary>
 /// glTF 2.0 (.glb, et .gltf à tampon intégré en base64) : géométrie seulement (positions, normales, indices ; triangles, bandes et éventails),
-/// hiérarchie de nœuds avec transformations, couleur de base des matériaux. Ni textures, ni animations, ni peaux : leur présence est
-/// seulement signalée (ParseResult.Unread), détectée par les clés du fichier sans les décoder.
+/// hiérarchie de nœuds avec transformations, jeux de coordonnées de texture (jusqu'à 8, convention glTF : origine en haut à gauche) et matériaux
+/// (couleur de base, opacité, double face). Ni images de texture, ni animations, ni peaux : leur présence est seulement signalée
+/// (ParseResult.Unread), détectée par les clés du fichier sans les décoder.
 /// Refus explicites : compression Draco/meshopt, tampons dans des fichiers externes, accesseurs « sparse ».
 /// </summary>
 internal static class GltfFormat
@@ -16,7 +17,7 @@ internal static class GltfFormat
     private const int MaxParts = 512, MaxInstances = 10_000, MaxDepth = 128;
     private const long MaxBufferBytes = 1L << 30;
 
-    private sealed class Prim { public string Name = ""; public float[] Pos = Array.Empty<float>(); public float[]? Nor; public int[] Idx = Array.Empty<int>(); public uint? Rgb; }
+    private sealed class Prim { public string Name = ""; public float[] Pos = Array.Empty<float>(); public float[]? Nor; public int[] Idx = Array.Empty<int>(); public uint? Rgb; public Dictionary<int, float[]> Uv = new(); public int Material = -1; }
 
     public static bool IsGlb(ReadOnlySpan<byte> d) => d.Length >= 12 && d[0] == 'g' && d[1] == 'l' && d[2] == 'T' && d[3] == 'F';
 
@@ -146,6 +147,17 @@ internal static class GltfFormat
         if (meshes.Count == 0) throw new InvalidDataException("glTF sans maillage.");
         var primCache = new Dictionary<int, List<Prim>>(); int ignoredModes = 0;
 
+        // Attributs lus une seule fois par accesseur : des primitives qui référencent le même accesseur partagent le même tableau (même référence),
+        // ce qu'exploite l'assemblage pour ne pas recopier leurs sommets. Sans cela, un GLB à N parties sur un tampon commun donnait N fois les sommets.
+        var attributeCache = new Dictionary<int, (float[] Data, int Components, bool AllFinite)>();
+        (float[] Data, int Components, bool AllFinite) Attribute(int accessor)
+        {
+            if (attributeCache.TryGetValue(accessor, out var cached)) return cached;
+            var data = ReadAccessor(accessor, MeshLimits.MaxVertices, out int components);
+            var floats = Array.ConvertAll(data, d => (float)d);
+            return attributeCache[accessor] = (floats, components, floats.All(float.IsFinite));
+        }
+
         List<Prim> GetPrims(int mi)
         {
             if (primCache.TryGetValue(mi, out var cached)) return cached;
@@ -160,12 +172,22 @@ internal static class GltfFormat
                 int mode = p.TryGetProperty("mode", out var mo) ? mo.GetInt32() : 4;
                 if (mode is not (4 or 5 or 6)) { ignoredModes++; continue; }   // points, lignes
                 var attrs = p.GetProperty("attributes");
-                var posD = ReadAccessor(attrs.GetProperty("POSITION").GetInt32(), MeshLimits.MaxVertices, out int pc);
-                if (pc != 3) throw new InvalidDataException("glTF : POSITION doit être de type VEC3.");
-                float[] pos = Array.ConvertAll(posD, d => (float)d);
+                var position = Attribute(attrs.GetProperty("POSITION").GetInt32());
+                if (position.Components != 3) throw new InvalidDataException("glTF : POSITION doit être de type VEC3.");
+                float[] pos = position.Data;
                 float[]? nor = null;
-                if (attrs.TryGetProperty("NORMAL", out var nEl)) { var nd = ReadAccessor(nEl.GetInt32(), MeshLimits.MaxVertices, out int nc); if (nc == 3 && nd.Length == posD.Length) nor = Array.ConvertAll(nd, d => (float)d); }
+                if (attrs.TryGetProperty("NORMAL", out var nEl)) { var normal = Attribute(nEl.GetInt32()); if (normal.Components == 3 && normal.Data.Length == pos.Length) nor = normal.Data; }
                 int vc = pos.Length / 3;
+                // Coordonnées de texture : TEXCOORD_0 à 7, 2 composantes par sommet. Un jeu mal formé (autre type, autre longueur, valeur non finie) est ignoré.
+                var uvSets = new Dictionary<int, float[]>();
+                foreach (var attribute in attrs.EnumerateObject())
+                {
+                    if (!attribute.Name.StartsWith("TEXCOORD_", StringComparison.Ordinal) || !int.TryParse(attribute.Name.AsSpan(9), out int set) || set < 0 || set >= MeshLimits.MaxTexCoordSets) continue;
+                    var uvData = Attribute(attribute.Value.GetInt32());
+                    if (uvData.Components == 2 && uvData.Data.Length == vc * 2L && uvData.AllFinite) uvSets[set] = uvData.Data;
+                }
+                int materialIndex = p.TryGetProperty("material", out var materialElement) && materialElement.ValueKind == JsonValueKind.Number
+                    && materialElement.GetInt32() is var candidate && candidate >= 0 && candidate < materials.Count ? candidate : -1;
                 int[] raw;
                 if (p.TryGetProperty("indices", out var iEl)) { var id = ReadAccessor(iEl.GetInt32(), 3 * MeshLimits.MaxTriangles, out _); raw = new int[id.Length]; for (int k = 0; k < id.Length; k++) raw[k] = id[k] > int.MaxValue ? -1 : (int)id[k]; }
                 else { raw = new int[vc]; for (int k = 0; k < vc; k++) raw[k] = k; }
@@ -179,7 +201,7 @@ internal static class GltfFormat
                     uint C(int i) { double v = Math.Clamp(bc[i].GetDouble(), 0, 1); v = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055; return (uint)Math.Round(Math.Clamp(v, 0, 1) * 255); }
                     rgb = (C(0) << 16) | (C(1) << 8) | C(2);
                 }
-                list.Add(new Prim { Name = prims.Count > 1 ? $"{baseName}.{pi}" : baseName, Pos = pos, Nor = nor, Idx = tri, Rgb = rgb });
+                list.Add(new Prim { Name = prims.Count > 1 ? $"{baseName}.{pi}" : baseName, Pos = pos, Nor = nor, Idx = tri, Rgb = rgb, Uv = uvSets, Material = materialIndex });
             }
             return primCache[mi] = list;
         }
@@ -219,37 +241,76 @@ internal static class GltfFormat
         // ---- assemblage ----
         var pos2 = new List<float>(); var nor2 = new List<float>(); var idx2 = new List<int>(); var parts = new List<MeshPart>();
         bool allNormals = true; long triTotal = 0;
+        // Un jeu de coordonnées de texture existe pour tout le maillage dès qu'une primitive en a un ; les sommets des primitives qui n'en ont pas reçoivent (0, 0).
+        var usedUv = new SortedSet<int>(instances.SelectMany(instance => GetPrims(instance.Mesh)).SelectMany(prim => prim.Uv.Keys));
+        var uvLists = usedUv.ToDictionary(set => set, _ => new List<float>());
+        MeshMaterial[]? meshMaterials = materials.Count > 0 && materials.Count <= MeshLimits.MaxMaterials ? materials.Select(ToMeshMaterial).ToArray() : null;
         foreach (var (mi, m) in instances)
+        {
+            // Sommets déjà ajoutés pour CETTE instance, par tableau de positions (comparé par référence) : une primitive qui réutilise les mêmes positions,
+            // normales et UV (accesseurs partagés, cas des GLB à nombreuses parties sur un tampon commun) reprend ces sommets au lieu de les recopier.
+            var emitted = new Dictionary<float[], (float[]? Nor, float[]?[] Uv, int Base)>(ReferenceEqualityComparer.Instance);
             foreach (var pr in GetPrims(mi))
             {
                 triTotal += pr.Idx.Length / 3;
-                if (triTotal > MeshLimits.MaxTriangles || (pos2.Count + pr.Pos.Length) / 3 > MeshLimits.MaxVertices) throw new NotSupportedException("glTF : le modèle dépasse les limites de taille.");
-                int baseV = pos2.Count / 3; var nm = NormalMatrix(m); double det = Det3(m);
-                for (int i = 0; i < pr.Pos.Length; i += 3)
-                {
-                    double x = pr.Pos[i], y = pr.Pos[i + 1], z = pr.Pos[i + 2];
-                    pos2.Add((float)(m[0] * x + m[4] * y + m[8] * z + m[12])); pos2.Add((float)(m[1] * x + m[5] * y + m[9] * z + m[13])); pos2.Add((float)(m[2] * x + m[6] * y + m[10] * z + m[14]));
-                    if (pr.Nor != null)
-                    {
-                        double nx = pr.Nor[i], ny = pr.Nor[i + 1], nz = pr.Nor[i + 2];
-                        double ox = nm[0] * nx + nm[3] * ny + nm[6] * nz, oy = nm[1] * nx + nm[4] * ny + nm[7] * nz, oz = nm[2] * nx + nm[5] * ny + nm[8] * nz, l = Math.Sqrt(ox * ox + oy * oy + oz * oz);
-                        if (l > 1e-30) { ox /= l; oy /= l; oz /= l; } else { ox = 0; oy = 1; oz = 0; }
-                        nor2.Add((float)ox); nor2.Add((float)oy); nor2.Add((float)oz);
-                    }
-                }
+                if (triTotal > MeshLimits.MaxTriangles) throw new NotSupportedException("glTF : le modèle dépasse les limites de taille.");
+                var uvKey = usedUv.Select(set => pr.Uv.TryGetValue(set, out var uvValues) ? uvValues : null).ToArray();
                 if (pr.Nor == null) allNormals = false;
+                int baseV;
+                if (emitted.TryGetValue(pr.Pos, out var earlier) && ReferenceEquals(earlier.Nor, pr.Nor) && uvKey.Zip(earlier.Uv).All(pair => ReferenceEquals(pair.First, pair.Second)))
+                    baseV = earlier.Base;
+                else
+                {
+                    if ((pos2.Count + pr.Pos.Length) / 3 > MeshLimits.MaxVertices) throw new NotSupportedException("glTF : le modèle dépasse les limites de taille.");
+                    baseV = pos2.Count / 3;
+                    emitted.TryAdd(pr.Pos, (pr.Nor, uvKey, baseV));
+                    var nm = NormalMatrix(m);
+                    for (int i = 0; i < pr.Pos.Length; i += 3)
+                    {
+                        double x = pr.Pos[i], y = pr.Pos[i + 1], z = pr.Pos[i + 2];
+                        pos2.Add((float)(m[0] * x + m[4] * y + m[8] * z + m[12])); pos2.Add((float)(m[1] * x + m[5] * y + m[9] * z + m[13])); pos2.Add((float)(m[2] * x + m[6] * y + m[10] * z + m[14]));
+                        if (pr.Nor != null)
+                        {
+                            double nx = pr.Nor[i], ny = pr.Nor[i + 1], nz = pr.Nor[i + 2];
+                            double ox = nm[0] * nx + nm[3] * ny + nm[6] * nz, oy = nm[1] * nx + nm[4] * ny + nm[7] * nz, oz = nm[2] * nx + nm[5] * ny + nm[8] * nz, l = Math.Sqrt(ox * ox + oy * oy + oz * oz);
+                            if (l > 1e-30) { ox /= l; oy /= l; oz /= l; } else { ox = 0; oy = 1; oz = 0; }
+                            nor2.Add((float)ox); nor2.Add((float)oy); nor2.Add((float)oz);
+                        }
+                    }
+                    foreach (var set in usedUv)
+                        uvLists[set].AddRange(pr.Uv.TryGetValue(set, out var uvValues) ? uvValues : new float[pr.Pos.Length / 3 * 2]);
+                }
+                double det = Det3(m);
                 int start = idx2.Count;
                 for (int t = 0; t < pr.Idx.Length; t += 3)
                 {
                     if (det < 0) { idx2.Add(baseV + pr.Idx[t]); idx2.Add(baseV + pr.Idx[t + 2]); idx2.Add(baseV + pr.Idx[t + 1]); }   // échelle négative : miroir, on rétablit l'orientation des faces
                     else { idx2.Add(baseV + pr.Idx[t]); idx2.Add(baseV + pr.Idx[t + 1]); idx2.Add(baseV + pr.Idx[t + 2]); }
                 }
-                parts.Add(new MeshPart(pr.Name, start, idx2.Count - start, pr.Rgb));
+                parts.Add(new MeshPart(pr.Name, start, idx2.Count - start, pr.Rgb, meshMaterials != null && pr.Material >= 0 ? pr.Material : null));
             }
+        }
         if (idx2.Count == 0) throw new InvalidDataException("glTF : aucun triangle (seulement des points ou des lignes ?).");
-        var mesh2 = new MeshData(pos2.ToArray(), idx2.ToArray(), allNormals ? nor2.ToArray() : null, parts.Count > MaxParts ? null : parts);
+        var mesh2 = new MeshData(pos2.ToArray(), idx2.ToArray(), allNormals ? nor2.ToArray() : null, parts.Count > MaxParts ? null : parts,
+            texCoords: usedUv.Select(set => uvLists[set].ToArray()).ToArray(), materials: meshMaterials);
         string note = ignoredModes > 0 ? $"{ignoredModes} primitive(s) de points ou de lignes ignorée(s)." : "";
         return new ParseResult(mesh2, glb ? "glTF binaire (GLB)" : "glTF (JSON)", ZUp: false, note.Length > 0 ? note : null, DetectUnread(root));
+    }
+
+    /// <summary>Matériau glTF -> MeshMaterial : nom, couleur de base (sRGB 0xRRGGBB), opacité (4e composante de baseColorFactor) et double face. Les textures ne sont pas lues.</summary>
+    private static MeshMaterial ToMeshMaterial(JsonElement material, int index)
+    {
+        string name = material.TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String && nameElement.GetString() is { Length: > 0 } text ? text : $"Matériau {index}";
+        uint? rgb = null;
+        float alpha = 1f;
+        if (material.TryGetProperty("pbrMetallicRoughness", out var pbr) && pbr.TryGetProperty("baseColorFactor", out var factor)
+            && factor.ValueKind == JsonValueKind.Array && factor.GetArrayLength() >= 3 && factor.EnumerateArray().Take(3).All(e => e.ValueKind == JsonValueKind.Number))
+        {
+            uint Channel(int i) { double v = Math.Clamp(factor[i].GetDouble(), 0, 1); v = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055; return (uint)Math.Round(Math.Clamp(v, 0, 1) * 255); }
+            rgb = (Channel(0) << 16) | (Channel(1) << 8) | Channel(2);
+            if (factor.GetArrayLength() >= 4 && factor[3].ValueKind == JsonValueKind.Number && double.IsFinite(factor[3].GetDouble())) alpha = (float)Math.Clamp(factor[3].GetDouble(), 0, 1);
+        }
+        return new MeshMaterial(name, rgb, alpha, material.TryGetProperty("doubleSided", out var doubleSided) && doubleSided.ValueKind == JsonValueKind.True);
     }
 
     /// <summary>Éléments que le fichier contient et que ce lecteur ignore (fiche M-3) : repérés par la seule présence des clés glTF.</summary>
@@ -258,7 +319,7 @@ internal static class GltfFormat
         static bool NonEmpty(JsonElement element, string key) =>
             element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0;
 
-        bool uv = false, tangents = false, colors = false, joints = false, morph = false;
+        bool tangents = false, colors = false, joints = false, morph = false;
         if (root.TryGetProperty("meshes", out var meshes) && meshes.ValueKind == JsonValueKind.Array)
             foreach (var mesh in meshes.EnumerateArray())
             {
@@ -269,8 +330,7 @@ internal static class GltfFormat
                         foreach (var attribute in attributes.EnumerateObject())
                         {
                             string name = attribute.Name;
-                            if (name.StartsWith("TEXCOORD_", StringComparison.Ordinal)) uv = true;
-                            else if (name == "TANGENT") tangents = true;
+                            if (name == "TANGENT") tangents = true;
                             else if (name.StartsWith("COLOR_", StringComparison.Ordinal)) colors = true;
                             else if (name.StartsWith("JOINTS_", StringComparison.Ordinal) || name.StartsWith("WEIGHTS_", StringComparison.Ordinal)) joints = true;
                         }
@@ -278,7 +338,6 @@ internal static class GltfFormat
                 }
             }
         var found = new List<string>();
-        if (uv) found.Add("coordonnées de texture (UV)");
         if (NonEmpty(root, "textures") || NonEmpty(root, "images")) found.Add("textures");
         if (NonEmpty(root, "animations")) found.Add("animations");
         if (NonEmpty(root, "skins") || joints) found.Add("peaux (squelette)");
@@ -351,14 +410,26 @@ internal static class GltfFormat
 
     // ================= écriture GLB =================
 
+    /// <summary>
+    /// Écrit le maillage en GLB : positions, normales, jeux de coordonnées de texture (TEXCOORD_n), tangentes, parties (une primitive chacune) et
+    /// matériaux (MeshMaterial : couleur, opacité, double face ; sinon une couleur par couleur de partie distincte). Pas encore écrits : images
+    /// de texture, peau (indices et poids d'os, squelette) et animations. Pour un maillage sans UV, tangente ni matériau, le fichier est inchangé.
+    /// </summary>
     public static void WriteGlb(MeshData m, Stream dst)
     {
-        long posBytes = (long)m.Positions.Length * 4, norBytes = m.Normals != null ? posBytes : 0, idxBytes = (long)m.Indices.Length * 4;
-        long total = posBytes + norBytes + idxBytes;
+        // glTF exige NORMAL quand TANGENT est présent (le validateur Khronos avertit sinon) : les normales lisses sont calculées au besoin.
+        if (m.Tangents != null && m.Normals == null) m = m.WithNormals();
+        // Attributs par sommet, dans l'ordre où ils sont rangés dans le tampon : l'accesseur i décrit la section i.
+        var sections = new List<(string Attribute, float[] Data, string Type)> { ("POSITION", m.Positions, "VEC3") };
+        if (m.Normals != null) sections.Add(("NORMAL", m.Normals, "VEC3"));
+        for (int set = 0; set < m.TexCoords.Count; set++) sections.Add(($"TEXCOORD_{set}", m.TexCoords[set], "VEC2"));
+        if (m.Tangents != null) sections.Add(("TANGENT", m.Tangents, "VEC4"));
+
+        long attributeBytes = sections.Sum(section => (long)section.Data.Length * 4), idxBytes = (long)m.Indices.Length * 4;
+        long total = attributeBytes + idxBytes;
         if (total > int.MaxValue - 1024) throw new NotSupportedException("Modèle trop volumineux pour un fichier GLB (2 Go).");
         var bin = new byte[total]; int o = 0;
-        foreach (var v in m.Positions) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
-        if (m.Normals != null) foreach (var v in m.Normals) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
+        foreach (var section in sections) foreach (var v in section.Data) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
         foreach (var v in m.Indices) { BinaryPrimitives.WriteInt32LittleEndian(bin.AsSpan(o), v); o += 4; }
 
         using var jm = new MemoryStream();
@@ -370,15 +441,16 @@ internal static class GltfFormat
             w.WriteStartArray("scenes"); w.WriteStartObject(); w.WriteStartArray("nodes"); w.WriteNumberValue(0); w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
             w.WriteStartArray("nodes"); w.WriteStartObject(); w.WriteNumber("mesh", 0); w.WriteEndObject(); w.WriteEndArray();
 
-            var colors = m.Parts.Where(p => p.Rgb.HasValue).Select(p => p.Rgb!.Value).Distinct().ToList();
-            if (colors.Count > 0)
+            // matériaux : ceux du maillage d'abord, puis une couleur par couleur de partie distincte pour les parties qui n'ont pas de matériau
+            var colors = m.Parts.Where(p => p.MaterialIndex == null && p.Rgb.HasValue).Select(p => p.Rgb!.Value).Distinct().ToList();
+            if (m.Materials.Count + colors.Count > 0)
             {
                 w.WriteStartArray("materials");
+                foreach (var material in m.Materials) WriteMaterial(w, material);
                 foreach (var c in colors)
                 {
-                    double L(uint v) { double s = v / 255.0; return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }   // sRGB → linéaire
                     w.WriteStartObject(); w.WriteStartObject("pbrMetallicRoughness");
-                    w.WriteStartArray("baseColorFactor"); w.WriteNumberValue(L((c >> 16) & 255)); w.WriteNumberValue(L((c >> 8) & 255)); w.WriteNumberValue(L(c & 255)); w.WriteNumberValue(1.0); w.WriteEndArray();
+                    w.WriteStartArray("baseColorFactor"); w.WriteNumberValue(Linear((c >> 16) & 255)); w.WriteNumberValue(Linear((c >> 8) & 255)); w.WriteNumberValue(Linear(c & 255)); w.WriteNumberValue(1.0); w.WriteEndArray();
                     w.WriteNumber("metallicFactor", 0.0); w.WriteNumber("roughnessFactor", 0.9);
                     w.WriteEndObject(); w.WriteEndObject();
                 }
@@ -387,45 +459,74 @@ internal static class GltfFormat
 
             w.WriteStartArray("meshes"); w.WriteStartObject(); w.WriteString("name", string.IsNullOrEmpty(m.Name) ? "Maillage" : m.Name);
             w.WriteStartArray("primitives");
-            int acc = m.Normals != null ? 2 : 1;   // accesseurs 0 = POSITION, 1 = NORMAL (si présent), puis un accesseur d'indices par partie
             for (int pi = 0; pi < m.Parts.Count; pi++)
             {
                 var p = m.Parts[pi];
-                w.WriteStartObject(); w.WriteStartObject("attributes"); w.WriteNumber("POSITION", 0); if (m.Normals != null) w.WriteNumber("NORMAL", 1); w.WriteEndObject();
-                w.WriteNumber("indices", acc + pi); w.WriteNumber("mode", 4);
-                if (p.Rgb.HasValue) w.WriteNumber("material", colors.IndexOf(p.Rgb.Value));
+                w.WriteStartObject(); w.WriteStartObject("attributes");
+                for (int section = 0; section < sections.Count; section++) w.WriteNumber(sections[section].Attribute, section);
+                w.WriteEndObject();
+                w.WriteNumber("indices", sections.Count + pi); w.WriteNumber("mode", 4);          // accesseurs : un par section, puis un d'indices par partie
+                int? material = p.MaterialIndex ?? (p.Rgb.HasValue ? m.Materials.Count + colors.IndexOf(p.Rgb.Value) : null);
+                if (material.HasValue) w.WriteNumber("material", material.Value);
                 w.WriteEndObject();
             }
             w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
 
             w.WriteStartArray("accessors");
-            w.WriteStartObject(); w.WriteNumber("bufferView", 0); w.WriteNumber("componentType", 5126); w.WriteNumber("count", m.VertexCount); w.WriteString("type", "VEC3");
-            w.WriteStartArray("min"); foreach (var v in m.Min) w.WriteNumberValue(v); w.WriteEndArray();
-            w.WriteStartArray("max"); foreach (var v in m.Max) w.WriteNumberValue(v); w.WriteEndArray(); w.WriteEndObject();
-            if (m.Normals != null) { w.WriteStartObject(); w.WriteNumber("bufferView", 1); w.WriteNumber("componentType", 5126); w.WriteNumber("count", m.VertexCount); w.WriteString("type", "VEC3"); w.WriteEndObject(); }
+            for (int section = 0; section < sections.Count; section++)
+            {
+                w.WriteStartObject(); w.WriteNumber("bufferView", section); w.WriteNumber("componentType", 5126); w.WriteNumber("count", m.VertexCount); w.WriteString("type", sections[section].Type);
+                if (section == 0) { w.WriteStartArray("min"); foreach (var v in m.Min) w.WriteNumberValue(v); w.WriteEndArray(); w.WriteStartArray("max"); foreach (var v in m.Max) w.WriteNumberValue(v); w.WriteEndArray(); }
+                w.WriteEndObject();
+            }
             foreach (var p in m.Parts)
             {
-                w.WriteStartObject(); w.WriteNumber("bufferView", m.Normals != null ? 2 : 1); w.WriteNumber("byteOffset", (long)p.StartIndex * 4);
+                w.WriteStartObject(); w.WriteNumber("bufferView", sections.Count); w.WriteNumber("byteOffset", (long)p.StartIndex * 4);
                 w.WriteNumber("componentType", 5125); w.WriteNumber("count", p.IndexCount); w.WriteString("type", "SCALAR"); w.WriteEndObject();
             }
             w.WriteEndArray();
 
             w.WriteStartArray("bufferViews");
-            w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", 0); w.WriteNumber("byteLength", posBytes); w.WriteNumber("target", 34962); w.WriteEndObject();
-            if (m.Normals != null) { w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", posBytes); w.WriteNumber("byteLength", norBytes); w.WriteNumber("target", 34962); w.WriteEndObject(); }
-            w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", posBytes + norBytes); w.WriteNumber("byteLength", idxBytes); w.WriteNumber("target", 34963); w.WriteEndObject();
+            long offset = 0;
+            foreach (var section in sections)
+            {
+                long length = (long)section.Data.Length * 4;
+                w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", offset); w.WriteNumber("byteLength", length); w.WriteNumber("target", 34962); w.WriteEndObject();
+                offset += length;
+            }
+            w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", attributeBytes); w.WriteNumber("byteLength", idxBytes); w.WriteNumber("target", 34963); w.WriteEndObject();
             w.WriteEndArray();
             w.WriteStartArray("buffers"); w.WriteStartObject(); w.WriteNumber("byteLength", total); w.WriteEndObject(); w.WriteEndArray();
             w.WriteEndObject();
         }
         var json = jm.ToArray();
         int jsonPad = (4 - json.Length % 4) % 4, binPad = (int)((4 - total % 4) % 4);
-        long jsonLen = json.Length + jsonPad, binLen = total + binPad, length = 12 + 8 + jsonLen + 8 + binLen;
-        Span<byte> h = stackalloc byte[12]; "glTF"u8.CopyTo(h); BinaryPrimitives.WriteUInt32LittleEndian(h[4..], 2); BinaryPrimitives.WriteUInt32LittleEndian(h[8..], (uint)length); dst.Write(h);
+        long jsonLen = json.Length + jsonPad, binLen = total + binPad, length2 = 12 + 8 + jsonLen + 8 + binLen;
+        Span<byte> h = stackalloc byte[12]; "glTF"u8.CopyTo(h); BinaryPrimitives.WriteUInt32LittleEndian(h[4..], 2); BinaryPrimitives.WriteUInt32LittleEndian(h[8..], (uint)length2); dst.Write(h);
         Span<byte> chunk = stackalloc byte[8];
         BinaryPrimitives.WriteUInt32LittleEndian(chunk, (uint)jsonLen); BinaryPrimitives.WriteUInt32LittleEndian(chunk[4..], 0x4E4F534A); dst.Write(chunk); dst.Write(json);
         for (int i = 0; i < jsonPad; i++) dst.WriteByte((byte)' ');
         BinaryPrimitives.WriteUInt32LittleEndian(chunk, (uint)binLen); BinaryPrimitives.WriteUInt32LittleEndian(chunk[4..], 0x004E4942); dst.Write(chunk); dst.Write(bin);
         for (int i = 0; i < binPad; i++) dst.WriteByte(0);
+    }
+
+    /// <summary>sRGB (0 à 255) -> valeur linéaire, comme glTF attend baseColorFactor.</summary>
+    private static double Linear(uint v) { double s = v / 255.0; return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }
+
+    private static void WriteMaterial(Utf8JsonWriter w, MeshMaterial material)
+    {
+        w.WriteStartObject();
+        if (material.Name.Length > 0) w.WriteString("name", material.Name);
+        if (material.BaseColorRgb.HasValue || material.Alpha < 1f)
+        {
+            uint c = material.BaseColorRgb ?? 0xFFFFFF;
+            w.WriteStartObject("pbrMetallicRoughness");
+            w.WriteStartArray("baseColorFactor"); w.WriteNumberValue(Linear((c >> 16) & 255)); w.WriteNumberValue(Linear((c >> 8) & 255)); w.WriteNumberValue(Linear(c & 255)); w.WriteNumberValue((double)material.Alpha); w.WriteEndArray();
+            w.WriteNumber("metallicFactor", 0.0); w.WriteNumber("roughnessFactor", 0.9);
+            w.WriteEndObject();
+        }
+        if (material.Alpha < 1f) w.WriteString("alphaMode", "BLEND");
+        if (material.DoubleSided) w.WriteBoolean("doubleSided", true);
+        w.WriteEndObject();
     }
 }
