@@ -121,9 +121,10 @@ static class ModelUnreadTests
         const string cube = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
         Check(Preview(registry, "a.obj", Encoding.UTF8.GetBytes(cube)).Unread == null, "OBJ simple : aucune ligne « Éléments non lus »");
         var withVt = Preview(registry, "b.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl rouge\nf 1/1 2/2 3/3\n"));
-        Check(withVt.Content is ModelContent { Mesh.TriangleCount: 1 } && withVt.Unread!.StartsWith("coordonnées de texture (vt), bibliothèque de matériaux (.mtl) :"), "OBJ avec vt et mtllib : les deux sont signalés");
-        Check(Preview(registry, "c.obj", Encoding.UTF8.GetBytes("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/1 3/1\n")).Unread!.StartsWith("coordonnées de texture (vt) :")
-              && Preview(registry, "d.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\n" + cube)).Unread!.StartsWith("bibliothèque de matériaux (.mtl) :"), "OBJ : vt seul, ou mtllib seul");
+        Check(withVt.Content is ModelContent { Mesh.TriangleCount: 1, Mesh.HasTexCoords: true } && withVt.Unread!.StartsWith("bibliothèque de matériaux (.mtl) :") && !withVt.Unread.Contains("vt"),
+            "OBJ avec vt et mtllib : les vt sont lus (plus signalés), seule la bibliothèque .mtl reste non lue");
+        Check(Preview(registry, "c.obj", Encoding.UTF8.GetBytes("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/1 3/1\n")).Unread == null
+              && Preview(registry, "d.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\n" + cube)).Unread!.StartsWith("bibliothèque de matériaux (.mtl) :"), "OBJ : vt seul -> rien de non lu ; mtllib seul -> la bibliothèque .mtl");
 
         // ---------------- PLY ----------------
         const string plyBody = "element face 1\nproperty list uchar int vertex_indices\nend_header\n";
