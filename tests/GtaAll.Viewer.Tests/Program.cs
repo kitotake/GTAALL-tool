@@ -1,6 +1,7 @@
 Console.WriteLine("== Imaging ==");  ImagingTests.Run();
 Console.WriteLine("== Audio ==");    AudioTests.Run();
 Console.WriteLine("== Audio AWC =="); AwcTests.Run();
+Console.WriteLine("== Images et textures corrompues =="); ImageRobustnessTests.Run();
 Console.WriteLine("== RPF7 (mémoire bornée) =="); Rpf7LimitsTests.Run();
 Console.WriteLine("== RPF7 (archives imbriquées) =="); Rpf7NestedTests.Run();
 Console.WriteLine("== RPF9 (grande échelle : fenêtre et tampon réutilisés) =="); Rpf9ScaleTests.Run();
