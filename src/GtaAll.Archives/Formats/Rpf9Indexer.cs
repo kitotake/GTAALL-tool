@@ -17,6 +17,8 @@ public static class Rpf9Indexer
     private const int DecodeWindow = 16 << 20;
     private const int FirstWindow = 256 << 10;   // fenêtre de décodage initiale ; agrandie (×8, jusqu'à DecodeWindow) seulement si le flux est tronqué par la fenêtre
     private const int MaxInflated = 256 << 20;
+    private const int ReadAhead = 4 << 20;        // lecture anticipée de la fenêtre de décodage : les flux suivants s'y trouvent déjà
+    private const int MaxKeptOutput = 4 << 20;    // au-delà, le tampon de sortie agrandi n'est pas conservé
     private const int HeadSize = 32;
     private const long MinCoverageCheckBytes = 64 << 10;     // en dessous, l'alignement suffit à expliquer un écart : pas d'avertissement de couverture
     private const double MaxUncoveredFraction = 0.25;
@@ -42,6 +44,8 @@ public static class Rpf9Indexer
 
         var scan = new byte[ScanChunk];
         var win = new byte[DecodeWindow];
+        long winStart = -1; int winLen = 0;   // partie de l'archive présente dans win : réutilisée d'un candidat à l'autre
+        var output = new byte[1 << 16];       // tampon de décompression réutilisé (sinon 64 Kio alloués par candidat)
         // Les AWC sont stockés bruts (pas de flux zlib) : on les cherche d'abord, pour que le passage zlib sache où ils sont.
         // Sans cela, un flux zlib situé après un AWC serait joint à l'entrée précédente par-dessus l'AWC.
         var awcs = findRawAwc
@@ -86,16 +90,23 @@ public static class Rpf9Indexer
 
                 // fenêtre de décodage progressive : un flux valide est trouvé comme avant (jusqu'à 16 Mio), mais un faux candidat
                 // (données invalides) ne coûte plus une copie de 16 Mio ; on n'agrandit que si le flux est réellement tronqué par la fenêtre
-                ZlibInflater.InflateStatus status; byte[] data; int outLen, used;
+                ZlibInflater.InflateStatus status; int outLen, used;
                 for (int size = FirstWindow; ; size = Math.Min(size * 8, DecodeWindow))
                 {
-                    int wn = RandomAccess.Read(h, win.AsSpan(0, (int)Math.Min(size, length - at)), at);
-                    status = ZlibInflater.Inflate(win, 0, wn, MaxInflated, out data, out outLen, out used);
-                    if (status != ZlibInflater.InflateStatus.NeedMoreInput || wn < size || size >= DecodeWindow) break;
+                    int wn = (int)Math.Min(size, length - at);
+                    if (winStart < 0 || at < winStart || at + wn > winStart + winLen)
+                    {
+                        winLen = RandomAccess.Read(h, win.AsSpan(0, (int)Math.Min(Math.Max(size, ReadAhead), length - at)), at);
+                        winStart = at;
+                    }
+                    int offset = (int)(at - winStart);
+                    int available = Math.Min(wn, winLen - offset);
+                    status = ZlibInflater.InflateInto(win, offset, offset + available, MaxInflated, ref output, out outLen, out used);
+                    if (status != ZlibInflater.InflateStatus.NeedMoreInput || available < size || size >= DecodeWindow) break;
                 }
                 if (status != ZlibInflater.InflateStatus.Ok) continue;
 
-                var head = data.AsSpan(0, Math.Min(HeadSize, outLen)).ToArray();
+                var head = output.AsSpan(0, Math.Min(HeadSize, outLen)).ToArray();
                 var kind = EntryClassifier.Classify(head);
                 long end = at + used;
                 bool looksLikeStart = kind != EntryKind.Bin;
@@ -116,10 +127,11 @@ public static class Rpf9Indexer
                     cur = new Rpf9Entry
                     {
                         Offset = at, EndOffset = end, InflatedSize = outLen, StreamCount = 1, Kind = kind, Head = head,
-                        InternalName = kind is EntryKind.Resource or EntryKind.RageObj ? TryReadInternalName(data, outLen) : null
+                        InternalName = kind is EntryKind.Resource or EntryKind.RageObj ? TryReadInternalName(output, outLen) : null
                     };
                     idx.Entries.Add(cur);
                 }
+                if (output.Length > MaxKeptOutput) output = new byte[1 << 16];
                 prevFull = outLen == 65536;
                 prevEnd = end;
                 KillAwcInside(awcs, awcDead, at, end);
