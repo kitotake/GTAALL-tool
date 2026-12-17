@@ -1,6 +1,7 @@
 Console.WriteLine("== Imaging ==");  ImagingTests.Run();
 Console.WriteLine("== Audio ==");    AudioTests.Run();
 Console.WriteLine("== Audio AWC =="); AwcTests.Run();
+Console.WriteLine("== RPF7 (mémoire bornée) =="); Rpf7LimitsTests.Run();
 Console.WriteLine("== Indexeur RPF9 (régressions) =="); Rpf9IndexerTests.Run();
 Console.WriteLine("== RPF9 / GTA VI (pages et modèles statiques) =="); Rpf9ModelTests.Run();
 Console.WriteLine("== RPF7 (intégrité, entrées anormales, fuzz) =="); Rpf7Tests.Run();

@@ -12,6 +12,8 @@ public sealed class Rpf7Container : IResourceContainer
     private const int MaxSegmentLength = 255;
     private const int MaxPathLength = 4096;
     private const int MaxDepth = 64;
+    /// <summary>Caractères cumulés de tous les chemins : borne la mémoire face aux index piégés (dossiers profonds, noms partagés).</summary>
+    private const long MaxTotalPathChars = 64L << 20;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     private readonly string _path;
@@ -19,6 +21,7 @@ public sealed class Rpf7Container : IResourceContainer
     private readonly Dictionary<string, Rpf7File> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Rpf7Unusable> _unusable = new(StringComparer.OrdinalIgnoreCase);
     private int _anomalies;
+    private long _pathChars;
 
     public Rpf7Container(string path, CancellationToken ct = default)
     {
@@ -96,6 +99,8 @@ public sealed class Rpf7Container : IResourceContainer
     private static Rpf7Record[] ReadRecords(byte[] table, byte[] names, CancellationToken ct)
     {
         var records = new Rpf7Record[table.Length / 16];
+        // Plusieurs entrées peuvent viser le même nom : il n'est décodé (et alloué) qu'une fois par décalage.
+        var decoded = new Dictionary<uint, (string Name, string? Problem)>();
         for (int i = 0; i < records.Length; i++)
         {
             if ((i & 0xFFF) == 0) ct.ThrowIfCancellationRequested();
@@ -106,10 +111,13 @@ public sealed class Rpf7Container : IResourceContainer
             uint d = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(offset + 12, 4));
             bool isDirectory = b == 0x7FFFFF00;
             uint nameOffset = isDirectory ? a : a & 0xFFFF;
-            string name = string.Empty;
-            string? nameProblem = null;
-            try { name = ReadName(names, nameOffset); }
-            catch (InvalidDataException ex) { nameProblem = ex.Message; }
+            if (!decoded.TryGetValue(nameOffset, out var entry))
+            {
+                try { entry = (ReadName(names, nameOffset), null); }
+                catch (InvalidDataException ex) { entry = (string.Empty, ex.Message); }
+                decoded.Add(nameOffset, entry);
+            }
+            var (name, nameProblem) = entry;
             records[i] = new Rpf7Record(name, c, d, ((ulong)b << 32) | a, isDirectory, !isDirectory && (b & 0x80000000) != 0, nameProblem);
         }
         if (!records[0].IsDirectory) throw new InvalidDataException("La racine de l'index RPF7 n'est pas un dossier.");
@@ -310,6 +318,9 @@ public sealed class Rpf7Container : IResourceContainer
     {
         if (!_children.TryGetValue(parent, out var children))
             throw new InvalidDataException("Dossier parent RPF7 absent.");
+        _pathChars += item.Path.Length;
+        if (_pathChars > MaxTotalPathChars)
+            throw new InvalidDataException($"Index RPF7 refusé : les chemins cumulés dépassent {MaxTotalPathChars >> 20} millions de caractères.");
         children.Add(item);
     }
 
