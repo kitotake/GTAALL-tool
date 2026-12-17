@@ -33,6 +33,15 @@ public interface IPhysicalPathSource
     bool TryGetPhysicalPath(ResourceItem item, out string path);
 }
 
+/// <summary>
+/// Conteneur dont certains éléments sont stockés tels quels (ni compressés ni chiffrés) dans un fichier du disque :
+/// ils peuvent être lus en place, sans être recopiés dans le cache.
+/// </summary>
+public interface IFileRangeSource
+{
+    bool TryGetFileRange(ResourceItem item, out string path, out long offset, out long length);
+}
+
 /// <summary>Contexte d'ouverture d'un conteneur : dossier de cache, progression, annulation.</summary>
 public sealed class ContainerOpenContext
 {

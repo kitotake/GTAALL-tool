@@ -117,6 +117,21 @@ public sealed class Rpf9ContainerProvider : IContainerProvider
 
     public IResourceContainer Open(IResourceContainer parent, ResourceItem item, ContainerOpenContext ctx)
     {
+        // Archive RPF7 stockée telle quelle dans une autre : lue en place, sans la recopier dans le cache (fiche P7-6).
+        if (parent is IFileRangeSource source && source.TryGetFileRange(item, out var host, out long offset, out long length))
+        {
+            var magic = new byte[4];
+            using (var stream = new FileStream(host, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                stream.Position = offset;
+                stream.ReadAtLeast(magic, magic.Length, throwOnEndOfStream: false);
+            }
+            if (Rpf7Header.HasMagic(magic))
+            {
+                ctx.Progress?.Report(new OperationProgress(null, $"Ouverture de {item.Name}…"));
+                return new Rpf7Container(host, offset, length, FileNames.SanitizeSegment(item.Name), ctx.Ct);
+            }
+        }
         var path = ctx.GetPhysicalPath(parent, item);
         ctx.Progress?.Report(new OperationProgress(null, $"Ouverture de {item.Name}…"));
         var head = new byte[4];
