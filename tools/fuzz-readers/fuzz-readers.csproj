@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Outil de développement, hors solution : voir tools/README.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>fuzz-readers</AssemblyName>
+    <RootNamespace>FuzzReaders</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Plafond mémoire : une allocation démesurée devient une OutOfMemoryException signalée, au lieu d'épuiser la machine (1,5 Gio). -->
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="1610612736" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\GtaAll.BuiltIn\GtaAll.BuiltIn.csproj" />
+    <!-- Fichiers de référence et constructeurs d'archives des tests : mêmes graines que la suite. -->
+    <Compile Include="..\..\tests\GtaAll.Viewer.Tests\Common.cs" Link="Common.cs" />
+    <Compile Include="..\..\tests\GtaAll.Viewer.Tests\Fixtures.cs" Link="Fixtures.cs" />
+    <Compile Include="..\..\tests\GtaAll.Viewer.Tests\Rpf7Synth.cs" Link="Rpf7Synth.cs" />
+    <None Include="..\..\tests\GtaAll.Viewer.Tests\TestData\**" Link="TestData\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
