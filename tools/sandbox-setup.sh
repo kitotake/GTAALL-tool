@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prépare un environnement LINUX pour compiler et tester tout ce qui n'est pas WPF (GtaAll.App ne se compile que sous Windows).
 #
-#  - SDK .NET 8 (paquets Ubuntu) si absent ;
+#  - SDK .NET 8 et 10 (paquets Ubuntu) s'ils manquent ;
 #  - flux NuGet local contenant NVorbis 0.10.5 et Concentus 2.2.2, construits depuis leurs sources officielles (commits épinglés) :
 #    utile quand nuget.org est inaccessible ; les csproj du dépôt gardent de vrais <PackageReference> standards ;
 #  - flux vide pour les projets sans dépendance.
@@ -15,9 +15,14 @@ export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 NVORBIS_TAG=v0.10.5; NVORBIS_SHA=519d4e2aae7d6a4d5bab552ec5c1e517e9c78855
 CONCENTUS_SHA=9edc8dcd3ae9f3fa4793c03ff3caeaec1add42c5
 
-if ! command -v dotnet >/dev/null; then
+# SDK 8 (NVorbis et Concentus se construisent en net8.0) et SDK 10 (le dépôt vise net10.0) : installés si l'un des deux manque.
+sdks=$(dotnet --list-sdks 2>/dev/null || true)
+need=""
+grep -q '^8\.' <<<"$sdks" || need="$need dotnet-sdk-8.0 dotnet-targeting-pack-8.0 dotnet-apphost-pack-8.0"
+grep -q '^10\.' <<<"$sdks" || need="$need dotnet-sdk-10.0"
+if [ -n "$need" ]; then
   apt-get update -qq
-  apt-get install -y dotnet-sdk-8.0 dotnet-targeting-pack-8.0 dotnet-apphost-pack-8.0
+  apt-get install -y $need
 fi
 mkdir -p "$FEED" "$EMPTY" "$WORK"
 
