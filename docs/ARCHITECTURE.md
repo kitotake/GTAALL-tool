@@ -13,7 +13,8 @@
         │
         ├── GtaAll.Images ───────────────┐
         ├── GtaAll.Models    (OBJ, STL, PLY, glTF/GLB)
-        ├── GtaAll.Archives  (ZIP, RPF9) │      chaque module ne dépend que de Core
+        ├── GtaAll.Archives  (ZIP, RPF7, RPF9) │      chaque module ne dépend que de Core
+        ├── GtaAll.Rage      (pages des ressources RAGE : bibliothèque appuyée sur Archives, hors BuiltIn)
         ├── GtaAll.Textures  (TTPF) ─────┼──►   (Images et Textures partagent GtaAll.Imaging)
         ├── GtaAll.Audio     (WAV/OGG/Opus)
         ├── GtaAll.Video, GtaAll.StructuredData
@@ -50,6 +51,20 @@ Toute erreur de décodage devient un `InfoContent` d'erreur affiché : le décod
 
 `BatchExporter` (indépendant de l'interface) : développe les dossiers, choisit pour chaque fichier le format demandé pour sa famille (sinon l'original), écrit dans `fichier.part` puis renomme (jamais de fichier à moitié écrit), applique la politique de conflit. Garanties testées : les noms sont assainis (caractères interdits, noms réservés Windows, longueur) ; `FileNames.SafeCombine` refuse toute sortie hors du dossier de destination (`..`, chemins absolus, lecteurs) ; le dossier de destination ne peut pas être dans les sources ; un échec isole le fichier fautif sans arrêter le lot ; l'annulation conserve ce qui est déjà écrit.
 
+## Archives imbriquées (`IFileRangeSource`)
+
+Un conteneur dont un élément est stocké tel quel dans un fichier du disque (RPF7 : ni compressé ni chiffré) l'annonce par `IFileRangeSource.TryGetFileRange` : fichier hôte, décalage, longueur. `Rpf9ContainerProvider.Open` ouvre alors un `.rpf` imbriqué à signature RPF7 **en place**, comme une plage du fichier hôte, au lieu de le copier dans le cache. Garanties testées : les décalages de l'index imbriqué sont relatifs à la plage et rien n'est lu au-delà (une entrée qui vise un octet situé après la fin de l'archive imbriquée, mais encore dans l'hôte, est refusée) ; l'identifiant de cache contient la plage ; `SourceDirectory` reste le dossier de l'hôte, donc un export ne peut pas viser le dossier du jeu ; un hôte tronqué après ouverture donne une erreur prévue. Les entrées compressées, les ZIP et les RPF9 imbriqués sont toujours extraits dans le cache.
+
+## Bornes mémoire des lecteurs
+
+Règle : **aucune allocation proportionnelle à une valeur lue dans le fichier sans borne indépendante du fichier**. Chaque borne ci-dessous est née d'un défaut mesuré (chiffres dans `docs/STATUT.md`) :
+- **RPF7** : au plus 1 million d'entrées, 64 niveaux, 256 Mio d'index ; un nom visé par plusieurs entrées n'est décodé qu'une fois ; l'index est refusé si ses chemins cumulés dépassent 64 millions de caractères (un fichier de 1,5 Mo faisait épuiser plus de 2 Go).
+- **RPF9** : l'indexeur réutilise sa fenêtre de lecture et son tampon de décompression (26 Go lus et 6 Go alloués pour une archive de 791 Mio avant) ; un flux décompressé est borné à 256 Mio.
+- **TTPF** : un bloc zlib n'est ni préalloué à sa taille virtuelle annoncée ni décompressé au-delà ; une mip de plus de 768 Mio est refusée.
+- **Images** : 768 Mio décodés au plus (`ImageLimits`).
+
+`tools/fuzz-readers` rejoue ces cas : il abîme les fichiers de référence au hasard et signale exceptions imprévues, lenteurs, grosses allocations et blocages.
+
 ## Cache
 
 `ResourceCache` : LRU à budget d'octets, thread-safe, commun à tous les modules. Clé d'aperçu = conteneur + chemin + taille (un fichier modifié donne une autre entrée). Un élément plus gros que le budget n'est pas mémorisé. S'y ajoutent l'index RPF9 sur disque et le cache de blocs TTPF (voir README).
@@ -62,6 +77,7 @@ Les ViewModels sont lancés depuis le thread d'interface ; tout accès disque, a
 - **Core ne dépend d'aucun module** (testé). Un module ne dépend que de Core (et de `Imaging` pour les pixels).
 - `Presentation` ne dépend pas de WPF : compilable et testable partout.
 - Sources en lecture seule ; sorties hors du dossier des sources (`SafeFileAccess`).
+- Un correctif de lecteur s'accompagne d'un test qui **échoue sans lui** (le vérifier en retirant le correctif) et d'un passage de `tools/fuzz-readers`.
 - Erreurs d'E/S : converties en message affichable et écrites dans `%LOCALAPPDATA%\GTAALL-tool\logs`.
 - Les namespaces historiques (`GtaAll.Core.Formats`, `GtaAll.Core.Search`…) sont conservés pour ne rien casser.
 
@@ -70,6 +86,7 @@ Les ViewModels sont lancés depuis le thread d'interface ; tout accès disque, a
 | Projet | Contenu |
 |---|---|
 | `tests/GtaAll.Core.SmokeTests` | Noyau d'origine (formats, réglages, apparence, RPF9, TTPF) |
-| `tests/GtaAll.Viewer.Tests` | Décodeurs contre fichiers de référence indépendants (`TestData/make_fixtures.py` les régénère), conteneurs, export, cache, ViewModels, **XAML** (liaisons, ressources, gestionnaires), extensibilité, performances |
+| `tests/GtaAll.Viewer.Tests` | Décodeurs contre fichiers de référence indépendants (`TestData/make_fixtures.py` les régénère), conteneurs (ZIP, RPF7 dont l'imbrication en place, RPF9, TTPF, AWC), ressources RAGE, modèles 3D, export, cache, ViewModels, **XAML** (liaisons, ressources, gestionnaires), extensibilité, performances, fichiers abîmés |
+| `tools/fuzz-readers` | Fuzz par mutation de tous les lecteurs (hors solution) |
 
-Volontairement absents : `GtaAll.Models` (aucun format documenté).
+Ce que chaque format a prouvé, et ce qu'il n'a jamais prouvé (aucun fichier réel du jeu) : `docs/STATUT.md`.

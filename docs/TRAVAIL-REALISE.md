@@ -33,14 +33,20 @@ ViewModels : explorateur (arbre, liste, tri naturel, filtres, recherche récursi
 ## Défauts réels trouvés par les tests (et corrigés)
 Décodeur : alpha BMP 32 bits mal interprété ; exceptions `ArgumentException` de NVorbis sur flux corrompu ; export en lot avec jeton déjà annulé (exception hors `Run`) ; commentaires de fin de ligne OBJ. ViewModels : état de sélection dépendant de la vue ; ouverture d'archive lancée deux fois (la seconde annulait la première) ; chargement concurrent de l'arbre (double-clic juste après l'ouverture ignoré) ; liste périmée affichée pendant l'ouverture d'une archive. Packaging : fichiers périmés après copie par-dessus un ancien dépôt (script de nettoyage ajouté). **Tests faux corrigés** (le code avait raison) : référence flottante libsndfile, normales supposées chez trimesh, invariant de colinéarité, sens de l'ajustement de fenêtre.
 
-## Validation de l'intégration actuelle
-- `dotnet run --project tests/GtaAll.Core.SmokeTests` : réussi sous Windows.
-- `dotnet run -c Release --project tests/GtaAll.Viewer.Tests` : **633 vérifications réussies** sous Windows, incluant le scanner global des extensions et le message explicatif du filtre 3D vide.
-- `dotnet build GtaAllTool.sln -c Release --no-restore` avec .NET SDK 10.0.404 : réussi, **0 avertissement, 0 erreur**, y compris `GtaAll.App` et `ModelViewerView`.
+## Phase 6 — Série RAGE, durcissement et mesures (décembre 2026)
+Travail fait dans un bac à sable Linux (aucun accès à Windows, à WPF ni à une archive réelle), livré en commits sur `feature/rage-series` puis `feature/rage-series-4`.
+- **RPF9 / RAGE** : projet `GtaAll.Rage` (pointeurs `0x5…`/`0x6…`, pages système et graphique, lecteur de flux durci), cache d'index non fatal et archive tronquée annoncée comme telle, avertissements de couverture, index v3 (règle de jointure et nom interne par entrée), rapport de conformité sur archive réelle (`GTAALL_SAMPLES_DIR`).
+- **RPF7** : lecture sans troncature silencieuse, entrée anormale isolée au lieu de refuser l'archive, fuzz de 200 archives ; archive imbriquée stockée **lue en place** (fiche P7-6) ; mémoire bornée face aux index piégés (fiche P7-7).
+- **Mesures** : voir `docs/STATUT.md` (RPF7 de 500 000 entrées, indexeur RPF9 sur 791 Mio : de 9,3 s et 6,4 Go alloués à 6,2 s et 107 Mio, index identique).
+- **Fuzz** : `tools/fuzz-readers` a signalé six cas réels dans les lecteurs BMP, TGA et TTPF ; leur correction a fait trouver quatre cas voisins à la lecture du code. Chacun a un test qui échoue sans le correctif.
+- **Statut honnête** : `docs/STATUT.md` sépare « référence indépendante », « synthétique » et « fichier réel du jeu ». Aucun format du jeu n'est encore dans la troisième colonne.
+
+## Validation actuelle
+- `dotnet run -c Release --project tests/GtaAll.Viewer.Tests` : **911 vérifications** (917 avec `GTAALL_HEAVY_TESTS=1`), `dotnet run --project tests/GtaAll.Core.SmokeTests` : réussi, 0 avertissement. Exécutés sous Linux, SDK .NET 10.0.116. Les 633 vérifications de la validation précédente (Windows) ont été largement dépassées ; la compilation de `GtaAll.App` sous Windows n'a pas été refaite depuis.
 - La validation visuelle de l'application, la lecture audio réelle, WIC et les archives du jeu restent à faire.
 
 ## Ce qui reste à valider (non fait)
 Lancement réel et rendu de l'application ; vue 3D à l'écran ; lecture audio ; décodage WIC ; vraies archives du jeu. Détails et backlog : `HANDOFF.md` §6 et §8.
 
 ## État Git
-Les changements de cette intégration restent non commités. Les modifications préexistantes des sous-modules `sous-tool/*` ont été conservées.
+Les travaux ci-dessus sont des commits ; les modifications locales des sous-modules `sous-tool/*` ne font pas partie du dépôt principal et n'ont pas été touchées. Voir `HANDOFF.md` §1 pour les branches.
