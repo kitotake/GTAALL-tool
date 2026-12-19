@@ -1,0 +1,1307 @@
+From 474ccd42b4e05c5c4e9626cc27c0c83feb6a4954 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 05:08:12 +0000
+Subject: [PATCH 1/4] Fuzz the GTA VI drawable decoder on corrupted pages
+ (M-11)
+
+Gta6DrawableFormat lit des pages RAGE venues d'une archive, donc de donnees non
+maitrisees, avec beaucoup d'acces par Slice (qui levent ArgumentOutOfRangeException) et de
+calculs "checked". Aucun test ne verifiait qu'une page corrompue ne donne que des erreurs
+prevues.
+
+Gta6DrawableFuzzTests part de cinq ressources synthetiques valides (positions flottantes,
+quantifiees avec deux ordres d'axes, winding inverse, fragment .#ft) et les corrompt au hasard :
+octets modifies dans la page systeme, graphique ou les deux, valeurs extremes (0, 0xFF, 0xFFFF,
+0x7FFFFFFF, 0xFFFFFFFF...) dans les champs de descripteurs, pages tronquees a une longueur
+quelconque. Seules issues acceptables : une lecture reussie, InvalidDataException ou
+NotSupportedException, en moins de 10 s ; toute autre exception ou tout blocage fait echouer le test.
+
+Resultat : 800 cas par defaut (537 encore lus, 263 refuses proprement), 20 000 cas avec
+GTAALL_FUZZ_ROUNDS=4000 (12 792 lus, 7 208 refuses) : aucune anomalie, aucun blocage. Le decodeur
+n'a pas eu besoin de correction. Le cout est lineaire : 100 000 enregistrements geometriques
+distincts (page de 27 Mio) se decodent en 251 ms.
+
+Seul changement hors test : SyntheticDrawable de Rpf9ModelTests passe de private a internal pour
+etre reutilise.
+---
+ .../Gta6DrawableFuzzTests.cs                  | 90 +++++++++++++++++++
+ tests/GtaAll.Viewer.Tests/Program.cs          |  1 +
+ tests/GtaAll.Viewer.Tests/Rpf9ModelTests.cs   |  2 +-
+ 3 files changed, 92 insertions(+), 1 deletion(-)
+ create mode 100644 tests/GtaAll.Viewer.Tests/Gta6DrawableFuzzTests.cs
+
+diff --git a/tests/GtaAll.Viewer.Tests/Gta6DrawableFuzzTests.cs b/tests/GtaAll.Viewer.Tests/Gta6DrawableFuzzTests.cs
+new file mode 100644
+index 0000000..94bc6ef
+--- /dev/null
++++ b/tests/GtaAll.Viewer.Tests/Gta6DrawableFuzzTests.cs
+@@ -0,0 +1,90 @@
++using System.Diagnostics;
++using GtaAll.Core.Media;
++using GtaAll.Models;
++using static T;
++
++/// <summary>
++/// Robustesse du décodeur de drawables GTA VI face à des pages corrompues : une ressource RAGE vient d'une archive, donc de données qu'on ne
++/// contrôle pas. Chaque ressource synthétique valide (positions flottantes ou quantifiées, trois ordres d'axes, winding inversé, fragment) est
++/// corrompue au hasard, par octets modifiés, valeurs extrêmes dans les champs, ou pages tronquées. Seules issues acceptables : une lecture réussie ou
++/// InvalidDataException / NotSupportedException, en moins de 10 s. Toute autre exception (ArgumentOutOfRange, Overflow, IndexOutOfRange...) est un défaut.
++/// </summary>
++static class Gta6DrawableFuzzTests
++{
++    static bool Expected(Exception ex) => ex is InvalidDataException or NotSupportedException;
++
++    static readonly uint[] Extremes = { 0, 1, 2, 3, 0x7F, 0x80, 0xFF, 0xFFFF, 0x10000, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF };
++
++    public static void Run()
++    {
++        var bases = new (string Label, RageResourcePages Pages)[]
++        {
++            ("flottant", Rpf9ModelTests.SyntheticDrawable()),
++            ("quantifié, axes 0", Rpf9ModelTests.SyntheticDrawable(quantized: true, axisMode: 0)),
++            ("quantifié, axes 1", Rpf9ModelTests.SyntheticDrawable(quantized: true, axisMode: 1)),
++            ("quantifié, winding inversé", Rpf9ModelTests.SyntheticDrawable(quantized: true, reverseWinding: true)),
++            ("fragment", Rpf9ModelTests.SyntheticDrawable(".#ft")),
++        };
++        // 160 tours par ressource de base par défaut (800 cas) ; GTAALL_FUZZ_ROUNDS=4000 en fait 20 000 pour chercher les défauts rares.
++        int rounds = int.TryParse(Environment.GetEnvironmentVariable("GTAALL_FUZZ_ROUNDS"), out var requested) && requested > 0 ? requested : 160;
++        var rng = new Random(2026);
++        int total = 0, readable = 0, refused = 0, timeouts = 0;
++        var unexpected = new List<string>();
++        foreach (var (label, pages) in bases)
++        {
++            byte[] system0 = pages.SystemPage.ToArray(), graphics0 = pages.GraphicsPage.ToArray();
++            for (int i = 0; i < rounds; i++)
++            {
++                byte[] system = (byte[])system0.Clone(), graphics = (byte[])graphics0.Clone();
++                string how;
++                switch (i % 7)
++                {
++                    case 0: Scatter(rng, system, 1 + rng.Next(6)); how = "octets de la page système"; break;
++                    case 1: Scatter(rng, graphics, 1 + rng.Next(6)); how = "octets de la page graphique"; break;
++                    case 2: Scatter(rng, system, 1 + rng.Next(4)); Scatter(rng, graphics, 1 + rng.Next(4)); how = "octets des deux pages"; break;
++                    case 3: system = system[..rng.Next(0, system.Length)]; how = "page système tronquée"; break;
++                    case 4: graphics = graphics[..rng.Next(0, graphics.Length)]; how = "page graphique tronquée"; break;
++                    case 5: Extreme(rng, system, 0x80, 0x400); how = "valeur extrême dans un champ système"; break;
++                    default: Extreme(rng, graphics, 0, Math.Min(graphics.Length, 0x300)); how = "valeur extrême dans un champ graphique"; break;
++                }
++                total++;
++                var task = Task.Run(() =>
++                {
++                    try { var (mesh, _, _) = ModelFormats.ReadRageResource(new RageResourcePages(system, graphics)); return (true, (string?)null, mesh.VertexCount); }
++                    catch (Exception ex) when (Expected(ex)) { return (false, null, 0); }
++                    catch (Exception ex) { return (false, $"{ex.GetType().Name} : {ex.Message}", 0); }
++                });
++                if (!task.Wait(TimeSpan.FromSeconds(10))) { timeouts++; unexpected.Add($"[{label}, {how}, #{i}] blocage"); continue; }
++                var (ok, problem, _) = task.Result;
++                if (problem != null) { if (unexpected.Count < 8) unexpected.Add($"[{label}, {how}, #{i}] {problem}"); }
++                else if (ok) readable++;
++                else refused++;
++            }
++        }
++        Console.WriteLine($"  [INFO] fuzz GTA VI : {total} ressources corrompues, {readable} encore lues, {refused} refusées proprement, {unexpected.Count} anomalie(s)");
++        foreach (var line in unexpected.Take(8)) Console.WriteLine("  [ANOMALIE] " + line);
++        Check(unexpected.Count == 0 && timeouts == 0 && readable + refused == total && refused > 0 && readable > 0,
++            $"GTA VI fuzz : {total} ressources corrompues (octets, valeurs extrêmes, pages tronquées) -> lecture ou erreur prévue (InvalidDataException, NotSupportedException), aucune exception imprévue, aucun blocage");
++    }
++
++    static void Scatter(Random rng, byte[] page, int count)
++    {
++        if (page.Length == 0) return;
++        for (int k = 0; k < count; k++) page[rng.Next(page.Length)] = (byte)rng.Next(256);
++    }
++
++    /// <summary>Écrit une valeur extrême sur 16, 32 ou 8 bits à un décalage aligné de la zone des descripteurs.</summary>
++    static void Extreme(Random rng, byte[] page, int from, int to)
++    {
++        if (page.Length < 8 || to - from < 8) return;
++        int at = from + rng.Next(0, (Math.Min(to, page.Length) - from - 4) / 4) * 4;
++        if (at < 0 || at + 4 > page.Length) return;
++        uint value = Extremes[rng.Next(Extremes.Length)];
++        switch (rng.Next(3))
++        {
++            case 0: page[at] = (byte)value; break;
++            case 1: System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(page.AsSpan(at, 2), (ushort)value); break;
++            default: System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(page.AsSpan(at, 4), value); break;
++        }
++    }
++}
+diff --git a/tests/GtaAll.Viewer.Tests/Program.cs b/tests/GtaAll.Viewer.Tests/Program.cs
+index 8e4f5b0..4d0f2cb 100644
+--- a/tests/GtaAll.Viewer.Tests/Program.cs
++++ b/tests/GtaAll.Viewer.Tests/Program.cs
+@@ -3,6 +3,7 @@ Console.WriteLine("== Audio ==");    AudioTests.Run();
+ Console.WriteLine("== Audio AWC =="); AwcTests.Run();
+ Console.WriteLine("== Indexeur RPF9 (régressions) =="); Rpf9IndexerTests.Run();
+ Console.WriteLine("== RPF9 / GTA VI (pages et modèles statiques) =="); Rpf9ModelTests.Run();
++Console.WriteLine("== Drawables GTA VI (fuzz sur pages corrompues) =="); Gta6DrawableFuzzTests.Run();
+ Console.WriteLine("== RPF7 (intégrité, entrées anormales, fuzz) =="); Rpf7Tests.Run();
+ Console.WriteLine("== Ressources RAGE (pages système et graphique) =="); RageResourceTests.Run();
+ Console.WriteLine("== Ressources RAGE (durcissement) =="); RageHardeningTests.Run();
+diff --git a/tests/GtaAll.Viewer.Tests/Rpf9ModelTests.cs b/tests/GtaAll.Viewer.Tests/Rpf9ModelTests.cs
+index 9b0e0c9..6006683 100644
+--- a/tests/GtaAll.Viewer.Tests/Rpf9ModelTests.cs
++++ b/tests/GtaAll.Viewer.Tests/Rpf9ModelTests.cs
+@@ -150,7 +150,7 @@ static class Rpf9ModelTests
+         catch (Exception ex) { Check(false, $"GTA VI : décodeur synthétique a échoué ({ex.GetType().Name}: {ex.Message})"); }
+     }
+ 
+-    private static RageResourcePages SyntheticDrawable(string suffix = ".#dr", bool quantized = false, uint axisMode = 2, bool reverseWinding = false)
++    internal static RageResourcePages SyntheticDrawable(string suffix = ".#dr", bool quantized = false, uint axisMode = 2, bool reverseWinding = false)
+     {
+         var system = new byte[0x500];
+         BinaryPrimitives.WriteUInt64LittleEndian(system.AsSpan(8, 8), 0x50000040);
+-- 
+2.43.0
+
+
+From 997ae75df2510bbdd2d5be3c00966d8e67137bef Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 06:07:20 +0000
+Subject: [PATCH 2/4] Report the corrections the GTA VI drawable decoder
+ applies (M-10)
+
+Le decodeur de drawables fait trois choses que l'utilisateur ne voyait pas : il retourne les
+triangles dont le sens contredit les normales decodees, ignore les triangles degeneres des
+meshlets, et permute les composantes des positions quantifiees selon un mode d'axes lu dans la
+ressource. Corriger des donnees sans le dire, c'est le risque que la fiche M-10 veut eviter :
+une hypothese fausse deviendrait invisible.
+
+Chaque correction est maintenant comptee (OrientTriangles renvoie le nombre de triangles
+retournes, DecodeMeshletIndices celui des degeneres, la geometrie garde son mode d'axes) et
+la remarque du panneau de proprietes les ajoute apres la phrase d'origine, par exemple :
+"Corrections appliquees a la lecture : 1 triangle(s) sur 1 retourne(s) d'apres les normales
+decodees ; 1 triangle(s) degenere(s) ignore(s) ; positions quantifiees : composantes permutees
+selon le mode d'axes 2 (2 : a b c, 1 : b c a, 0 : c b a)". Les geometries sans normales decodees
+sont comptees aussi (leur ordre de triangles d'origine est conserve).
+
+Aucun comportement de decodage ne change : meme maillage, memes erreurs ; seule la remarque
+s'allonge. Tests (Gta6DrawableReportTests, +7) : positions flottantes, trois modes d'axes,
+winding inverse, phrase d'origine conservee, maillage inchange. Sans le compteur de triangles
+retournes, le test du winding inverse echoue.
+---
+ src/GtaAll.Models/Gta6DrawableFormat.cs       | 36 +++++++++----
+ .../Gta6DrawableReportTests.cs                | 50 +++++++++++++++++++
+ tests/GtaAll.Viewer.Tests/Program.cs          |  1 +
+ 3 files changed, 78 insertions(+), 9 deletions(-)
+ create mode 100644 tests/GtaAll.Viewer.Tests/Gta6DrawableReportTests.cs
+
+diff --git a/src/GtaAll.Models/Gta6DrawableFormat.cs b/src/GtaAll.Models/Gta6DrawableFormat.cs
+index 0738a76..0baad53 100644
+--- a/src/GtaAll.Models/Gta6DrawableFormat.cs
++++ b/src/GtaAll.Models/Gta6DrawableFormat.cs
+@@ -28,6 +28,9 @@ internal static class Gta6DrawableFormat
+         var parts = new List<MeshPart>();
+         var decoded = new HashSet<(int VertexDescriptor, int IndexDescriptor)>();
+         bool allHaveNormals = true;
++        // Corrections appliquées à la lecture, comptées pour être dites à l'utilisateur plutôt que faites en silence (fiche M-10).
++        int flipped = 0, degenerate = 0, withoutNormals = 0;
++        var axisModes = new SortedSet<uint>();
+ 
+         for (int record = 0; record <= system.Length - GeometrySize; record += 8)
+         {
+@@ -52,7 +55,10 @@ internal static class Gta6DrawableFormat
+             int indexStart = indices.Count;
+             positions.AddRange(geometry.Positions);
+             foreach (int index in geometry.Indices) indices.Add(checked(vertexBase + index));
+-            if (geometry.Normals == null) allHaveNormals = false;
++            flipped += geometry.Flipped;
++            degenerate += geometry.Degenerate;
++            if (geometry.Axis is { } axisMode) axisModes.Add(axisMode);
++            if (geometry.Normals == null) { allHaveNormals = false; withoutNormals++; }
+             else normals.AddRange(geometry.Normals);
+             parts.Add(new MeshPart($"Géométrie {parts.Count + 1}", indexStart, geometry.Indices.Length));
+         }
+@@ -61,8 +67,13 @@ internal static class Gta6DrawableFormat
+             throw new NotSupportedException($"Ressource {resourceName} : aucune paire de tampons géométriques 0x1601/0x1380 reconnue.");
+ 
+         var mesh = new MeshData(positions.ToArray(), indices.ToArray(), allHaveNormals ? normals.ToArray() : null, parts, resourceName);
++        string corrections = $" Corrections appliquées à la lecture : {flipped:N0} triangle(s) sur {mesh.TriangleCount:N0} retourné(s) d'après les normales décodées";
++        if (degenerate > 0) corrections += $" ; {degenerate:N0} triangle(s) dégénéré(s) ignoré(s)";
++        if (axisModes.Count > 0) corrections += $" ; positions quantifiées : composantes permutées selon le mode d'axes {string.Join(", ", axisModes)} (2 : a b c, 1 : b c a, 0 : c b a)";
++        if (withoutNormals > 0) corrections += $" ; {withoutNormals:N0} géométrie(s) sans normales décodées, ordre des triangles d'origine conservé";
+         return new ParseResult(mesh, $"GTA VI RAGE {resourceName}", true,
+-            "Aperçu statique : géométries repérées via les enregistrements documentés; ordre, transformations et LOD du drawable non reconstitués. Textures, matériaux, skinning et animations non décodés.");
++            "Aperçu statique : géométries repérées via les enregistrements documentés; ordre, transformations et LOD du drawable non reconstitués. Textures, matériaux, skinning et animations non décodés."
++            + corrections + ".");
+     }
+ 
+     private static string? FindResourceName(ReadOnlySpan<byte> system)
+@@ -137,9 +148,9 @@ internal static class Gta6DrawableFormat
+         else DecodeFloatPositions(vertexData, positionOffset, vertexCount, positions, ct);
+ 
+         float[]? normals = DecodeNormals(vertexData, offsets, formats, vertexCount, quantized, ct);
+-        int[] indices = DecodeMeshletIndices(indexData, vertexCount, ct);
+-        if (normals != null) OrientTriangles(positions, normals, indices, ct);
+-        return new Geometry(positions, normals, indices);
++        int[] indices = DecodeMeshletIndices(indexData, vertexCount, out int degenerate, ct);
++        int flipped = normals != null ? OrientTriangles(positions, normals, indices, ct) : 0;
++        return new Geometry(positions, normals, indices, flipped, degenerate, quantized ? ReadU32(vertexData, 0x6C) : null);
+     }
+ 
+     private static void DecodeQuantizedPositions(ReadOnlySpan<byte> data, int vertexCount, float[] destination, CancellationToken ct)
+@@ -223,8 +234,10 @@ internal static class Gta6DrawableFormat
+ 
+     private static float Sign(float value) => value < 0 ? -1 : 1;
+ 
+-    private static void OrientTriangles(float[] positions, float[] normals, int[] indices, CancellationToken ct)
++    /// <summary>Retourne les triangles dont le sens contredit les normales décodées ; renvoie leur nombre, pour le dire à l'utilisateur.</summary>
++    private static int OrientTriangles(float[] positions, float[] normals, int[] indices, CancellationToken ct)
+     {
++        int flipped = 0;
+         for (int i = 0; i < indices.Length; i += 3)
+         {
+             if ((i & 0x3FFF) == 0) ct.ThrowIfCancellationRequested();
+@@ -237,8 +250,12 @@ internal static class Gta6DrawableFormat
+             double expectedY = normals[a + 1] + normals[b + 1] + normals[c + 1];
+             double expectedZ = normals[a + 2] + normals[b + 2] + normals[c + 2];
+             if (nx * expectedX + ny * expectedY + nz * expectedZ < 0)
++            {
+                 (indices[i + 1], indices[i + 2]) = (indices[i + 2], indices[i + 1]);
++                flipped++;
++            }
+         }
++        return flipped;
+     }
+ 
+     private static void SetAxes(float[] destination, int vertex, float a, float b, float c, uint axis)
+@@ -252,8 +269,9 @@ internal static class Gta6DrawableFormat
+         }
+     }
+ 
+-    private static int[] DecodeMeshletIndices(ReadOnlySpan<byte> data, int vertexCount, CancellationToken ct)
++    private static int[] DecodeMeshletIndices(ReadOnlySpan<byte> data, int vertexCount, out int degenerate, CancellationToken ct)
+     {
++        degenerate = 0;
+         if (data.Length < 12) throw new InvalidDataException("Tampon d'indices meshlet RAGE tronqué.");
+         int meshletCount = ReadU16(data, 0);
+         int triangleCount = ReadU16(data, 4);
+@@ -298,7 +316,7 @@ internal static class Gta6DrawableFormat
+             int a = Resolve((int)(packed & 0x7F), remapStarts[m], remapEnd, data, remapDataOffset, vertexCount);
+             int b = Resolve((int)((packed >> 7) & 0x7F), remapStarts[m], remapEnd, data, remapDataOffset, vertexCount);
+             int c = Resolve((int)((packed >> 14) & 0x7F), remapStarts[m], remapEnd, data, remapDataOffset, vertexCount);
+-            if (a == b || b == c || a == c) continue;
++            if (a == b || b == c || a == c) { degenerate++; continue; }
+             output.Add(a); output.Add(b); output.Add(c);
+         }
+         if (output.Count == 0) throw new InvalidDataException("Le tampon meshlet RAGE ne contient aucun triangle non dégénéré.");
+@@ -357,5 +375,5 @@ internal static class Gta6DrawableFormat
+         public ReadOnlySpan<byte> Data { get; }
+     }
+ 
+-    private sealed record Geometry(float[] Positions, float[]? Normals, int[] Indices);
++    private sealed record Geometry(float[] Positions, float[]? Normals, int[] Indices, int Flipped, int Degenerate, uint? Axis);
+ }
+diff --git a/tests/GtaAll.Viewer.Tests/Gta6DrawableReportTests.cs b/tests/GtaAll.Viewer.Tests/Gta6DrawableReportTests.cs
+new file mode 100644
+index 0000000..da922b2
+--- /dev/null
++++ b/tests/GtaAll.Viewer.Tests/Gta6DrawableReportTests.cs
+@@ -0,0 +1,50 @@
++using GtaAll.Core.Media;
++using GtaAll.Core.Resources;
++using GtaAll.Models;
++using static T;
++
++/// <summary>
++/// Corrections du décodeur de drawables GTA VI (fiche M-10) : triangles retournés d'après les normales, triangles dégénérés ignorés, permutation
++/// d'axes des positions quantifiées. Elles ne doivent jamais être faites en silence : la remarque du panneau de propriétés les compte.
++/// </summary>
++static class Gta6DrawableReportTests
++{
++    sealed class FixedSource(RageResourcePages pages) : IRageResourcePageSource
++    {
++        public RageResourcePages ReadPages(CancellationToken ct) => pages;
++        public void ReleasePages() { }
++    }
++
++    static string Remark(RageResourcePages pages)
++    {
++        var item = new ResourceItem("test.rageobj.bin", "test.rageobj.bin", false) { Tag = new FixedSource(pages) };
++        var content = (ModelContent)new ModelHandler().Preview(new PreviewRequest(item, Stream.Null, default));
++        return content.Properties.Single(p => p.Name == "Remarque").Value;
++    }
++
++    const string Original = "Aperçu statique : géométries repérées via les enregistrements documentés; ordre, transformations et LOD du drawable non reconstitués. Textures, matériaux, skinning et animations non décodés.";
++
++    public static void Run()
++    {
++        var floating = Remark(Rpf9ModelTests.SyntheticDrawable());
++        Check(floating.StartsWith(Original) && floating.Contains("0 triangle(s) sur 1 retourné(s) d'après les normales décodées") && floating.Contains("1 triangle(s) dégénéré(s) ignoré(s)")
++              && floating.Contains("1 géométrie(s) sans normales décodées, ordre des triangles d'origine conservé") && !floating.Contains("mode d'axes"),
++            "GTA VI remarque : positions flottantes -> la phrase d'origine, le triangle dégénéré ignoré et l'absence de normales sont comptés, aucun mode d'axes");
++
++        for (uint axis = 0; axis <= 2; axis++)
++        {
++            var quantized = Remark(Rpf9ModelTests.SyntheticDrawable(quantized: true, axisMode: axis));
++            Check(quantized.StartsWith(Original) && quantized.Contains($"composantes permutées selon le mode d'axes {axis} (2 : a b c, 1 : b c a, 0 : c b a)")
++                  && quantized.Contains("0 triangle(s) sur 1 retourné(s)") && !quantized.Contains("sans normales"),
++                $"GTA VI remarque : positions quantifiées -> le mode d'axes {axis} lu dans la ressource est annoncé, normales décodées");
++        }
++
++        var reversed = Remark(Rpf9ModelTests.SyntheticDrawable(quantized: true, reverseWinding: true));
++        Check(reversed.Contains("1 triangle(s) sur 1 retourné(s) d'après les normales décodées"), "GTA VI remarque : un triangle retourné d'après les normales est compté (winding inversé)");
++        Check(reversed.EndsWith("."), "GTA VI remarque : la remarque se termine proprement");
++
++        // la lecture elle-même n'a pas changé : mêmes résultats que les tests du décodeur, la remarque s'ajoute seulement
++        var mesh = ModelFormats.ReadRageResource(Rpf9ModelTests.SyntheticDrawable(quantized: true, reverseWinding: true)).Mesh;
++        Check(mesh.TriangleCount == 1 && mesh.HasNormals, "GTA VI remarque : le maillage décodé est inchangé");
++    }
++}
+diff --git a/tests/GtaAll.Viewer.Tests/Program.cs b/tests/GtaAll.Viewer.Tests/Program.cs
+index 4d0f2cb..8a0af35 100644
+--- a/tests/GtaAll.Viewer.Tests/Program.cs
++++ b/tests/GtaAll.Viewer.Tests/Program.cs
+@@ -4,6 +4,7 @@ Console.WriteLine("== Audio AWC =="); AwcTests.Run();
+ Console.WriteLine("== Indexeur RPF9 (régressions) =="); Rpf9IndexerTests.Run();
+ Console.WriteLine("== RPF9 / GTA VI (pages et modèles statiques) =="); Rpf9ModelTests.Run();
+ Console.WriteLine("== Drawables GTA VI (fuzz sur pages corrompues) =="); Gta6DrawableFuzzTests.Run();
++Console.WriteLine("== Drawables GTA VI (corrections signalées) =="); Gta6DrawableReportTests.Run();
+ Console.WriteLine("== RPF7 (intégrité, entrées anormales, fuzz) =="); Rpf7Tests.Run();
+ Console.WriteLine("== Ressources RAGE (pages système et graphique) =="); RageResourceTests.Run();
+ Console.WriteLine("== Ressources RAGE (durcissement) =="); RageHardeningTests.Run();
+-- 
+2.43.0
+
+
+From b108d4b6ce77ff6a3d2df19e294748e52fe076cb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 14:59:48 +0000
+Subject: [PATCH 3/4] glTF: read and write UVs, tangents and materials, and
+ stop re-copying shared vertices (M-4)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1. DEFAUT CORRIGE : sommets recopies par primitive. Un GLB dont toutes les parties partagent un
+   tampon de sommets (ce que ecrit GltfFormat.WriteGlb, et beaucoup d'autres outils) etait relu avec
+   autant de copies des sommets que de parties : 100 parties -> 100 fois plus de sommets, 1 000 parties
+   -> 3 000 000 sommets pour 3 000 ecrits, 2 000 parties -> modele refuse ("depasse les limites de
+   taille"). Un drawable decode en milliers de geometries, exporte en GLB puis rouvert, tombait dans ce
+   piege. Les attributs sont maintenant lus une fois par accesseur (le meme tableau est partage par
+   reference) et l'assemblage reutilise, au sein d'une meme instance, les sommets deja ajoutes quand
+   positions, normales et UV sont les memes. Deux instances d'un meme maillage gardent leurs deux copies
+   (transformations differentes). Mesure : 2 000 parties, 6 000 sommets relus en 30 ms.
+
+2. Lecteur : jeux TEXCOORD_0 a 7 (convention glTF : origine en haut a gauche ; un jeu d'un autre type,
+   d'une autre longueur ou avec une valeur non finie est ignore au lieu de refuser le modele ; les
+   primitives qui n'en ont pas recoivent (0, 0)), et materiaux (nom, couleur de base sRGB, opacite,
+   double face) avec l'indice de materiau de chaque partie (hors limites : non reference).
+   Les UV ne sont plus listes dans "Éléments non lus".
+
+3. Ecrivain : TEXCOORD_n, TANGENT et materiaux (MeshMaterial : alphaMode BLEND si opacite < 1,
+   doubleSided), puis une couleur par couleur de partie sans materiau comme avant. Si des tangentes
+   sont presentes sans normales, les normales lisses sont calculees (glTF exige NORMAL avec TANGENT :
+   le validateur Khronos avertit sinon). Pas encore ecrits : images de texture, peau, animations.
+
+Compatibilite : pour un maillage sans UV, tangente ni materiau, le GLB est identique octet pour octet
+a celui d'avant (SHA-256 releves avant la refonte, verifies par un test).
+
+Verifie hors de C# : le validateur Khronos ne releve ni erreur ni avertissement sur des GLB enrichis ;
+trimesh relit trois primitives sur un meme tampon de 24 sommets avec 24 UV, les materiaux "Rouge",
+"Bleu translucide" (BLEND, double face) et la couleur de partie en lineaire.
+
+Tests (ModelGltfAttributesTests, +26 ; ModelUnreadTests ajuste) : empreintes d'avant, contenu du
+binaire lu sans notre lecteur, aller-retour champ par champ et stable au deuxieme tour, UV mal formes,
+renumerotation, materiaux, indices invalides, 2 / 100 / 1 000 / 2 000 parties, deux instances.
+---
+ src/GtaAll.Models/GltfFormat.cs               | 195 ++++++++++++----
+ .../ModelGltfAttributesTests.cs               | 211 ++++++++++++++++++
+ tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs |   4 +-
+ tests/GtaAll.Viewer.Tests/Program.cs          |   1 +
+ 4 files changed, 362 insertions(+), 49 deletions(-)
+ create mode 100644 tests/GtaAll.Viewer.Tests/ModelGltfAttributesTests.cs
+
+diff --git a/src/GtaAll.Models/GltfFormat.cs b/src/GtaAll.Models/GltfFormat.cs
+index 5732847..0aeb676 100644
+--- a/src/GtaAll.Models/GltfFormat.cs
++++ b/src/GtaAll.Models/GltfFormat.cs
+@@ -7,8 +7,9 @@ namespace GtaAll.Models;
+ 
+ /// <summary>
+ /// glTF 2.0 (.glb, et .gltf à tampon intégré en base64) : géométrie seulement (positions, normales, indices ; triangles, bandes et éventails),
+-/// hiérarchie de nœuds avec transformations, couleur de base des matériaux. Ni textures, ni animations, ni peaux : leur présence est
+-/// seulement signalée (ParseResult.Unread), détectée par les clés du fichier sans les décoder.
++/// hiérarchie de nœuds avec transformations, jeux de coordonnées de texture (jusqu'à 8, convention glTF : origine en haut à gauche) et matériaux
++/// (couleur de base, opacité, double face). Ni images de texture, ni animations, ni peaux : leur présence est seulement signalée
++/// (ParseResult.Unread), détectée par les clés du fichier sans les décoder.
+ /// Refus explicites : compression Draco/meshopt, tampons dans des fichiers externes, accesseurs « sparse ».
+ /// </summary>
+ internal static class GltfFormat
+@@ -16,7 +17,7 @@ internal static class GltfFormat
+     private const int MaxParts = 512, MaxInstances = 10_000, MaxDepth = 128;
+     private const long MaxBufferBytes = 1L << 30;
+ 
+-    private sealed class Prim { public string Name = ""; public float[] Pos = Array.Empty<float>(); public float[]? Nor; public int[] Idx = Array.Empty<int>(); public uint? Rgb; }
++    private sealed class Prim { public string Name = ""; public float[] Pos = Array.Empty<float>(); public float[]? Nor; public int[] Idx = Array.Empty<int>(); public uint? Rgb; public Dictionary<int, float[]> Uv = new(); public int Material = -1; }
+ 
+     public static bool IsGlb(ReadOnlySpan<byte> d) => d.Length >= 12 && d[0] == 'g' && d[1] == 'l' && d[2] == 'T' && d[3] == 'F';
+ 
+@@ -146,6 +147,17 @@ internal static class GltfFormat
+         if (meshes.Count == 0) throw new InvalidDataException("glTF sans maillage.");
+         var primCache = new Dictionary<int, List<Prim>>(); int ignoredModes = 0;
+ 
++        // Attributs lus une seule fois par accesseur : des primitives qui référencent le même accesseur partagent le même tableau (même référence),
++        // ce qu'exploite l'assemblage pour ne pas recopier leurs sommets. Sans cela, un GLB à N parties sur un tampon commun donnait N fois les sommets.
++        var attributeCache = new Dictionary<int, (float[] Data, int Components, bool AllFinite)>();
++        (float[] Data, int Components, bool AllFinite) Attribute(int accessor)
++        {
++            if (attributeCache.TryGetValue(accessor, out var cached)) return cached;
++            var data = ReadAccessor(accessor, MeshLimits.MaxVertices, out int components);
++            var floats = Array.ConvertAll(data, d => (float)d);
++            return attributeCache[accessor] = (floats, components, floats.All(float.IsFinite));
++        }
++
+         List<Prim> GetPrims(int mi)
+         {
+             if (primCache.TryGetValue(mi, out var cached)) return cached;
+@@ -160,12 +172,22 @@ internal static class GltfFormat
+                 int mode = p.TryGetProperty("mode", out var mo) ? mo.GetInt32() : 4;
+                 if (mode is not (4 or 5 or 6)) { ignoredModes++; continue; }   // points, lignes
+                 var attrs = p.GetProperty("attributes");
+-                var posD = ReadAccessor(attrs.GetProperty("POSITION").GetInt32(), MeshLimits.MaxVertices, out int pc);
+-                if (pc != 3) throw new InvalidDataException("glTF : POSITION doit être de type VEC3.");
+-                float[] pos = Array.ConvertAll(posD, d => (float)d);
++                var position = Attribute(attrs.GetProperty("POSITION").GetInt32());
++                if (position.Components != 3) throw new InvalidDataException("glTF : POSITION doit être de type VEC3.");
++                float[] pos = position.Data;
+                 float[]? nor = null;
+-                if (attrs.TryGetProperty("NORMAL", out var nEl)) { var nd = ReadAccessor(nEl.GetInt32(), MeshLimits.MaxVertices, out int nc); if (nc == 3 && nd.Length == posD.Length) nor = Array.ConvertAll(nd, d => (float)d); }
++                if (attrs.TryGetProperty("NORMAL", out var nEl)) { var normal = Attribute(nEl.GetInt32()); if (normal.Components == 3 && normal.Data.Length == pos.Length) nor = normal.Data; }
+                 int vc = pos.Length / 3;
++                // Coordonnées de texture : TEXCOORD_0 à 7, 2 composantes par sommet. Un jeu mal formé (autre type, autre longueur, valeur non finie) est ignoré.
++                var uvSets = new Dictionary<int, float[]>();
++                foreach (var attribute in attrs.EnumerateObject())
++                {
++                    if (!attribute.Name.StartsWith("TEXCOORD_", StringComparison.Ordinal) || !int.TryParse(attribute.Name.AsSpan(9), out int set) || set < 0 || set >= MeshLimits.MaxTexCoordSets) continue;
++                    var uvData = Attribute(attribute.Value.GetInt32());
++                    if (uvData.Components == 2 && uvData.Data.Length == vc * 2L && uvData.AllFinite) uvSets[set] = uvData.Data;
++                }
++                int materialIndex = p.TryGetProperty("material", out var materialElement) && materialElement.ValueKind == JsonValueKind.Number
++                    && materialElement.GetInt32() is var candidate && candidate >= 0 && candidate < materials.Count ? candidate : -1;
+                 int[] raw;
+                 if (p.TryGetProperty("indices", out var iEl)) { var id = ReadAccessor(iEl.GetInt32(), 3 * MeshLimits.MaxTriangles, out _); raw = new int[id.Length]; for (int k = 0; k < id.Length; k++) raw[k] = id[k] > int.MaxValue ? -1 : (int)id[k]; }
+                 else { raw = new int[vc]; for (int k = 0; k < vc; k++) raw[k] = k; }
+@@ -179,7 +201,7 @@ internal static class GltfFormat
+                     uint C(int i) { double v = Math.Clamp(bc[i].GetDouble(), 0, 1); v = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055; return (uint)Math.Round(Math.Clamp(v, 0, 1) * 255); }
+                     rgb = (C(0) << 16) | (C(1) << 8) | C(2);
+                 }
+-                list.Add(new Prim { Name = prims.Count > 1 ? $"{baseName}.{pi}" : baseName, Pos = pos, Nor = nor, Idx = tri, Rgb = rgb });
++                list.Add(new Prim { Name = prims.Count > 1 ? $"{baseName}.{pi}" : baseName, Pos = pos, Nor = nor, Idx = tri, Rgb = rgb, Uv = uvSets, Material = materialIndex });
+             }
+             return primCache[mi] = list;
+         }
+@@ -219,46 +241,85 @@ internal static class GltfFormat
+         // ---- assemblage ----
+         var pos2 = new List<float>(); var nor2 = new List<float>(); var idx2 = new List<int>(); var parts = new List<MeshPart>();
+         bool allNormals = true; long triTotal = 0;
++        // Un jeu de coordonnées de texture existe pour tout le maillage dès qu'une primitive en a un ; les sommets des primitives qui n'en ont pas reçoivent (0, 0).
++        var usedUv = new SortedSet<int>(instances.SelectMany(instance => GetPrims(instance.Mesh)).SelectMany(prim => prim.Uv.Keys));
++        var uvLists = usedUv.ToDictionary(set => set, _ => new List<float>());
++        MeshMaterial[]? meshMaterials = materials.Count > 0 && materials.Count <= MeshLimits.MaxMaterials ? materials.Select(ToMeshMaterial).ToArray() : null;
+         foreach (var (mi, m) in instances)
++        {
++            // Sommets déjà ajoutés pour CETTE instance, par tableau de positions (comparé par référence) : une primitive qui réutilise les mêmes positions,
++            // normales et UV (accesseurs partagés, cas des GLB à nombreuses parties sur un tampon commun) reprend ces sommets au lieu de les recopier.
++            var emitted = new Dictionary<float[], (float[]? Nor, float[]?[] Uv, int Base)>(ReferenceEqualityComparer.Instance);
+             foreach (var pr in GetPrims(mi))
+             {
+                 triTotal += pr.Idx.Length / 3;
+-                if (triTotal > MeshLimits.MaxTriangles || (pos2.Count + pr.Pos.Length) / 3 > MeshLimits.MaxVertices) throw new NotSupportedException("glTF : le modèle dépasse les limites de taille.");
+-                int baseV = pos2.Count / 3; var nm = NormalMatrix(m); double det = Det3(m);
+-                for (int i = 0; i < pr.Pos.Length; i += 3)
++                if (triTotal > MeshLimits.MaxTriangles) throw new NotSupportedException("glTF : le modèle dépasse les limites de taille.");
++                var uvKey = usedUv.Select(set => pr.Uv.TryGetValue(set, out var uvValues) ? uvValues : null).ToArray();
++                if (pr.Nor == null) allNormals = false;
++                int baseV;
++                if (emitted.TryGetValue(pr.Pos, out var earlier) && ReferenceEquals(earlier.Nor, pr.Nor) && uvKey.Zip(earlier.Uv).All(pair => ReferenceEquals(pair.First, pair.Second)))
++                    baseV = earlier.Base;
++                else
+                 {
+-                    double x = pr.Pos[i], y = pr.Pos[i + 1], z = pr.Pos[i + 2];
+-                    pos2.Add((float)(m[0] * x + m[4] * y + m[8] * z + m[12])); pos2.Add((float)(m[1] * x + m[5] * y + m[9] * z + m[13])); pos2.Add((float)(m[2] * x + m[6] * y + m[10] * z + m[14]));
+-                    if (pr.Nor != null)
++                    if ((pos2.Count + pr.Pos.Length) / 3 > MeshLimits.MaxVertices) throw new NotSupportedException("glTF : le modèle dépasse les limites de taille.");
++                    baseV = pos2.Count / 3;
++                    emitted.TryAdd(pr.Pos, (pr.Nor, uvKey, baseV));
++                    var nm = NormalMatrix(m);
++                    for (int i = 0; i < pr.Pos.Length; i += 3)
+                     {
+-                        double nx = pr.Nor[i], ny = pr.Nor[i + 1], nz = pr.Nor[i + 2];
+-                        double ox = nm[0] * nx + nm[3] * ny + nm[6] * nz, oy = nm[1] * nx + nm[4] * ny + nm[7] * nz, oz = nm[2] * nx + nm[5] * ny + nm[8] * nz, l = Math.Sqrt(ox * ox + oy * oy + oz * oz);
+-                        if (l > 1e-30) { ox /= l; oy /= l; oz /= l; } else { ox = 0; oy = 1; oz = 0; }
+-                        nor2.Add((float)ox); nor2.Add((float)oy); nor2.Add((float)oz);
++                        double x = pr.Pos[i], y = pr.Pos[i + 1], z = pr.Pos[i + 2];
++                        pos2.Add((float)(m[0] * x + m[4] * y + m[8] * z + m[12])); pos2.Add((float)(m[1] * x + m[5] * y + m[9] * z + m[13])); pos2.Add((float)(m[2] * x + m[6] * y + m[10] * z + m[14]));
++                        if (pr.Nor != null)
++                        {
++                            double nx = pr.Nor[i], ny = pr.Nor[i + 1], nz = pr.Nor[i + 2];
++                            double ox = nm[0] * nx + nm[3] * ny + nm[6] * nz, oy = nm[1] * nx + nm[4] * ny + nm[7] * nz, oz = nm[2] * nx + nm[5] * ny + nm[8] * nz, l = Math.Sqrt(ox * ox + oy * oy + oz * oz);
++                            if (l > 1e-30) { ox /= l; oy /= l; oz /= l; } else { ox = 0; oy = 1; oz = 0; }
++                            nor2.Add((float)ox); nor2.Add((float)oy); nor2.Add((float)oz);
++                        }
+                     }
++                    foreach (var set in usedUv)
++                        uvLists[set].AddRange(pr.Uv.TryGetValue(set, out var uvValues) ? uvValues : new float[pr.Pos.Length / 3 * 2]);
+                 }
+-                if (pr.Nor == null) allNormals = false;
++                double det = Det3(m);
+                 int start = idx2.Count;
+                 for (int t = 0; t < pr.Idx.Length; t += 3)
+                 {
+                     if (det < 0) { idx2.Add(baseV + pr.Idx[t]); idx2.Add(baseV + pr.Idx[t + 2]); idx2.Add(baseV + pr.Idx[t + 1]); }   // échelle négative : miroir, on rétablit l'orientation des faces
+                     else { idx2.Add(baseV + pr.Idx[t]); idx2.Add(baseV + pr.Idx[t + 1]); idx2.Add(baseV + pr.Idx[t + 2]); }
+                 }
+-                parts.Add(new MeshPart(pr.Name, start, idx2.Count - start, pr.Rgb));
++                parts.Add(new MeshPart(pr.Name, start, idx2.Count - start, pr.Rgb, meshMaterials != null && pr.Material >= 0 ? pr.Material : null));
+             }
++        }
+         if (idx2.Count == 0) throw new InvalidDataException("glTF : aucun triangle (seulement des points ou des lignes ?).");
+-        var mesh2 = new MeshData(pos2.ToArray(), idx2.ToArray(), allNormals ? nor2.ToArray() : null, parts.Count > MaxParts ? null : parts);
++        var mesh2 = new MeshData(pos2.ToArray(), idx2.ToArray(), allNormals ? nor2.ToArray() : null, parts.Count > MaxParts ? null : parts,
++            texCoords: usedUv.Select(set => uvLists[set].ToArray()).ToArray(), materials: meshMaterials);
+         string note = ignoredModes > 0 ? $"{ignoredModes} primitive(s) de points ou de lignes ignorée(s)." : "";
+         return new ParseResult(mesh2, glb ? "glTF binaire (GLB)" : "glTF (JSON)", ZUp: false, note.Length > 0 ? note : null, DetectUnread(root));
+     }
+ 
++    /// <summary>Matériau glTF -> MeshMaterial : nom, couleur de base (sRGB 0xRRGGBB), opacité (4e composante de baseColorFactor) et double face. Les textures ne sont pas lues.</summary>
++    private static MeshMaterial ToMeshMaterial(JsonElement material, int index)
++    {
++        string name = material.TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String && nameElement.GetString() is { Length: > 0 } text ? text : $"Matériau {index}";
++        uint? rgb = null;
++        float alpha = 1f;
++        if (material.TryGetProperty("pbrMetallicRoughness", out var pbr) && pbr.TryGetProperty("baseColorFactor", out var factor)
++            && factor.ValueKind == JsonValueKind.Array && factor.GetArrayLength() >= 3 && factor.EnumerateArray().Take(3).All(e => e.ValueKind == JsonValueKind.Number))
++        {
++            uint Channel(int i) { double v = Math.Clamp(factor[i].GetDouble(), 0, 1); v = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055; return (uint)Math.Round(Math.Clamp(v, 0, 1) * 255); }
++            rgb = (Channel(0) << 16) | (Channel(1) << 8) | Channel(2);
++            if (factor.GetArrayLength() >= 4 && factor[3].ValueKind == JsonValueKind.Number && double.IsFinite(factor[3].GetDouble())) alpha = (float)Math.Clamp(factor[3].GetDouble(), 0, 1);
++        }
++        return new MeshMaterial(name, rgb, alpha, material.TryGetProperty("doubleSided", out var doubleSided) && doubleSided.ValueKind == JsonValueKind.True);
++    }
++
+     /// <summary>Éléments que le fichier contient et que ce lecteur ignore (fiche M-3) : repérés par la seule présence des clés glTF.</summary>
+     private static string? DetectUnread(JsonElement root)
+     {
+         static bool NonEmpty(JsonElement element, string key) =>
+             element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0;
+ 
+-        bool uv = false, tangents = false, colors = false, joints = false, morph = false;
++        bool tangents = false, colors = false, joints = false, morph = false;
+         if (root.TryGetProperty("meshes", out var meshes) && meshes.ValueKind == JsonValueKind.Array)
+             foreach (var mesh in meshes.EnumerateArray())
+             {
+@@ -269,8 +330,7 @@ internal static class GltfFormat
+                         foreach (var attribute in attributes.EnumerateObject())
+                         {
+                             string name = attribute.Name;
+-                            if (name.StartsWith("TEXCOORD_", StringComparison.Ordinal)) uv = true;
+-                            else if (name == "TANGENT") tangents = true;
++                            if (name == "TANGENT") tangents = true;
+                             else if (name.StartsWith("COLOR_", StringComparison.Ordinal)) colors = true;
+                             else if (name.StartsWith("JOINTS_", StringComparison.Ordinal) || name.StartsWith("WEIGHTS_", StringComparison.Ordinal)) joints = true;
+                         }
+@@ -278,7 +338,6 @@ internal static class GltfFormat
+                 }
+             }
+         var found = new List<string>();
+-        if (uv) found.Add("coordonnées de texture (UV)");
+         if (NonEmpty(root, "textures") || NonEmpty(root, "images")) found.Add("textures");
+         if (NonEmpty(root, "animations")) found.Add("animations");
+         if (NonEmpty(root, "skins") || joints) found.Add("peaux (squelette)");
+@@ -351,14 +410,26 @@ internal static class GltfFormat
+ 
+     // ================= écriture GLB =================
+ 
++    /// <summary>
++    /// Écrit le maillage en GLB : positions, normales, jeux de coordonnées de texture (TEXCOORD_n), tangentes, parties (une primitive chacune) et
++    /// matériaux (MeshMaterial : couleur, opacité, double face ; sinon une couleur par couleur de partie distincte). Pas encore écrits : images
++    /// de texture, peau (indices et poids d'os, squelette) et animations. Pour un maillage sans UV, tangente ni matériau, le fichier est inchangé.
++    /// </summary>
+     public static void WriteGlb(MeshData m, Stream dst)
+     {
+-        long posBytes = (long)m.Positions.Length * 4, norBytes = m.Normals != null ? posBytes : 0, idxBytes = (long)m.Indices.Length * 4;
+-        long total = posBytes + norBytes + idxBytes;
++        // glTF exige NORMAL quand TANGENT est présent (le validateur Khronos avertit sinon) : les normales lisses sont calculées au besoin.
++        if (m.Tangents != null && m.Normals == null) m = m.WithNormals();
++        // Attributs par sommet, dans l'ordre où ils sont rangés dans le tampon : l'accesseur i décrit la section i.
++        var sections = new List<(string Attribute, float[] Data, string Type)> { ("POSITION", m.Positions, "VEC3") };
++        if (m.Normals != null) sections.Add(("NORMAL", m.Normals, "VEC3"));
++        for (int set = 0; set < m.TexCoords.Count; set++) sections.Add(($"TEXCOORD_{set}", m.TexCoords[set], "VEC2"));
++        if (m.Tangents != null) sections.Add(("TANGENT", m.Tangents, "VEC4"));
++
++        long attributeBytes = sections.Sum(section => (long)section.Data.Length * 4), idxBytes = (long)m.Indices.Length * 4;
++        long total = attributeBytes + idxBytes;
+         if (total > int.MaxValue - 1024) throw new NotSupportedException("Modèle trop volumineux pour un fichier GLB (2 Go).");
+         var bin = new byte[total]; int o = 0;
+-        foreach (var v in m.Positions) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
+-        if (m.Normals != null) foreach (var v in m.Normals) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
++        foreach (var section in sections) foreach (var v in section.Data) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
+         foreach (var v in m.Indices) { BinaryPrimitives.WriteInt32LittleEndian(bin.AsSpan(o), v); o += 4; }
+ 
+         using var jm = new MemoryStream();
+@@ -370,15 +441,16 @@ internal static class GltfFormat
+             w.WriteStartArray("scenes"); w.WriteStartObject(); w.WriteStartArray("nodes"); w.WriteNumberValue(0); w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
+             w.WriteStartArray("nodes"); w.WriteStartObject(); w.WriteNumber("mesh", 0); w.WriteEndObject(); w.WriteEndArray();
+ 
+-            var colors = m.Parts.Where(p => p.Rgb.HasValue).Select(p => p.Rgb!.Value).Distinct().ToList();
+-            if (colors.Count > 0)
++            // matériaux : ceux du maillage d'abord, puis une couleur par couleur de partie distincte pour les parties qui n'ont pas de matériau
++            var colors = m.Parts.Where(p => p.MaterialIndex == null && p.Rgb.HasValue).Select(p => p.Rgb!.Value).Distinct().ToList();
++            if (m.Materials.Count + colors.Count > 0)
+             {
+                 w.WriteStartArray("materials");
++                foreach (var material in m.Materials) WriteMaterial(w, material);
+                 foreach (var c in colors)
+                 {
+-                    double L(uint v) { double s = v / 255.0; return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }   // sRGB → linéaire
+                     w.WriteStartObject(); w.WriteStartObject("pbrMetallicRoughness");
+-                    w.WriteStartArray("baseColorFactor"); w.WriteNumberValue(L((c >> 16) & 255)); w.WriteNumberValue(L((c >> 8) & 255)); w.WriteNumberValue(L(c & 255)); w.WriteNumberValue(1.0); w.WriteEndArray();
++                    w.WriteStartArray("baseColorFactor"); w.WriteNumberValue(Linear((c >> 16) & 255)); w.WriteNumberValue(Linear((c >> 8) & 255)); w.WriteNumberValue(Linear(c & 255)); w.WriteNumberValue(1.0); w.WriteEndArray();
+                     w.WriteNumber("metallicFactor", 0.0); w.WriteNumber("roughnessFactor", 0.9);
+                     w.WriteEndObject(); w.WriteEndObject();
+                 }
+@@ -387,45 +459,74 @@ internal static class GltfFormat
+ 
+             w.WriteStartArray("meshes"); w.WriteStartObject(); w.WriteString("name", string.IsNullOrEmpty(m.Name) ? "Maillage" : m.Name);
+             w.WriteStartArray("primitives");
+-            int acc = m.Normals != null ? 2 : 1;   // accesseurs 0 = POSITION, 1 = NORMAL (si présent), puis un accesseur d'indices par partie
+             for (int pi = 0; pi < m.Parts.Count; pi++)
+             {
+                 var p = m.Parts[pi];
+-                w.WriteStartObject(); w.WriteStartObject("attributes"); w.WriteNumber("POSITION", 0); if (m.Normals != null) w.WriteNumber("NORMAL", 1); w.WriteEndObject();
+-                w.WriteNumber("indices", acc + pi); w.WriteNumber("mode", 4);
+-                if (p.Rgb.HasValue) w.WriteNumber("material", colors.IndexOf(p.Rgb.Value));
++                w.WriteStartObject(); w.WriteStartObject("attributes");
++                for (int section = 0; section < sections.Count; section++) w.WriteNumber(sections[section].Attribute, section);
++                w.WriteEndObject();
++                w.WriteNumber("indices", sections.Count + pi); w.WriteNumber("mode", 4);          // accesseurs : un par section, puis un d'indices par partie
++                int? material = p.MaterialIndex ?? (p.Rgb.HasValue ? m.Materials.Count + colors.IndexOf(p.Rgb.Value) : null);
++                if (material.HasValue) w.WriteNumber("material", material.Value);
+                 w.WriteEndObject();
+             }
+             w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
+ 
+             w.WriteStartArray("accessors");
+-            w.WriteStartObject(); w.WriteNumber("bufferView", 0); w.WriteNumber("componentType", 5126); w.WriteNumber("count", m.VertexCount); w.WriteString("type", "VEC3");
+-            w.WriteStartArray("min"); foreach (var v in m.Min) w.WriteNumberValue(v); w.WriteEndArray();
+-            w.WriteStartArray("max"); foreach (var v in m.Max) w.WriteNumberValue(v); w.WriteEndArray(); w.WriteEndObject();
+-            if (m.Normals != null) { w.WriteStartObject(); w.WriteNumber("bufferView", 1); w.WriteNumber("componentType", 5126); w.WriteNumber("count", m.VertexCount); w.WriteString("type", "VEC3"); w.WriteEndObject(); }
++            for (int section = 0; section < sections.Count; section++)
++            {
++                w.WriteStartObject(); w.WriteNumber("bufferView", section); w.WriteNumber("componentType", 5126); w.WriteNumber("count", m.VertexCount); w.WriteString("type", sections[section].Type);
++                if (section == 0) { w.WriteStartArray("min"); foreach (var v in m.Min) w.WriteNumberValue(v); w.WriteEndArray(); w.WriteStartArray("max"); foreach (var v in m.Max) w.WriteNumberValue(v); w.WriteEndArray(); }
++                w.WriteEndObject();
++            }
+             foreach (var p in m.Parts)
+             {
+-                w.WriteStartObject(); w.WriteNumber("bufferView", m.Normals != null ? 2 : 1); w.WriteNumber("byteOffset", (long)p.StartIndex * 4);
++                w.WriteStartObject(); w.WriteNumber("bufferView", sections.Count); w.WriteNumber("byteOffset", (long)p.StartIndex * 4);
+                 w.WriteNumber("componentType", 5125); w.WriteNumber("count", p.IndexCount); w.WriteString("type", "SCALAR"); w.WriteEndObject();
+             }
+             w.WriteEndArray();
+ 
+             w.WriteStartArray("bufferViews");
+-            w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", 0); w.WriteNumber("byteLength", posBytes); w.WriteNumber("target", 34962); w.WriteEndObject();
+-            if (m.Normals != null) { w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", posBytes); w.WriteNumber("byteLength", norBytes); w.WriteNumber("target", 34962); w.WriteEndObject(); }
+-            w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", posBytes + norBytes); w.WriteNumber("byteLength", idxBytes); w.WriteNumber("target", 34963); w.WriteEndObject();
++            long offset = 0;
++            foreach (var section in sections)
++            {
++                long length = (long)section.Data.Length * 4;
++                w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", offset); w.WriteNumber("byteLength", length); w.WriteNumber("target", 34962); w.WriteEndObject();
++                offset += length;
++            }
++            w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", attributeBytes); w.WriteNumber("byteLength", idxBytes); w.WriteNumber("target", 34963); w.WriteEndObject();
+             w.WriteEndArray();
+             w.WriteStartArray("buffers"); w.WriteStartObject(); w.WriteNumber("byteLength", total); w.WriteEndObject(); w.WriteEndArray();
+             w.WriteEndObject();
+         }
+         var json = jm.ToArray();
+         int jsonPad = (4 - json.Length % 4) % 4, binPad = (int)((4 - total % 4) % 4);
+-        long jsonLen = json.Length + jsonPad, binLen = total + binPad, length = 12 + 8 + jsonLen + 8 + binLen;
+-        Span<byte> h = stackalloc byte[12]; "glTF"u8.CopyTo(h); BinaryPrimitives.WriteUInt32LittleEndian(h[4..], 2); BinaryPrimitives.WriteUInt32LittleEndian(h[8..], (uint)length); dst.Write(h);
++        long jsonLen = json.Length + jsonPad, binLen = total + binPad, length2 = 12 + 8 + jsonLen + 8 + binLen;
++        Span<byte> h = stackalloc byte[12]; "glTF"u8.CopyTo(h); BinaryPrimitives.WriteUInt32LittleEndian(h[4..], 2); BinaryPrimitives.WriteUInt32LittleEndian(h[8..], (uint)length2); dst.Write(h);
+         Span<byte> chunk = stackalloc byte[8];
+         BinaryPrimitives.WriteUInt32LittleEndian(chunk, (uint)jsonLen); BinaryPrimitives.WriteUInt32LittleEndian(chunk[4..], 0x4E4F534A); dst.Write(chunk); dst.Write(json);
+         for (int i = 0; i < jsonPad; i++) dst.WriteByte((byte)' ');
+         BinaryPrimitives.WriteUInt32LittleEndian(chunk, (uint)binLen); BinaryPrimitives.WriteUInt32LittleEndian(chunk[4..], 0x004E4942); dst.Write(chunk); dst.Write(bin);
+         for (int i = 0; i < binPad; i++) dst.WriteByte(0);
+     }
++
++    /// <summary>sRGB (0 à 255) -> valeur linéaire, comme glTF attend baseColorFactor.</summary>
++    private static double Linear(uint v) { double s = v / 255.0; return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }
++
++    private static void WriteMaterial(Utf8JsonWriter w, MeshMaterial material)
++    {
++        w.WriteStartObject();
++        if (material.Name.Length > 0) w.WriteString("name", material.Name);
++        if (material.BaseColorRgb.HasValue || material.Alpha < 1f)
++        {
++            uint c = material.BaseColorRgb ?? 0xFFFFFF;
++            w.WriteStartObject("pbrMetallicRoughness");
++            w.WriteStartArray("baseColorFactor"); w.WriteNumberValue(Linear((c >> 16) & 255)); w.WriteNumberValue(Linear((c >> 8) & 255)); w.WriteNumberValue(Linear(c & 255)); w.WriteNumberValue((double)material.Alpha); w.WriteEndArray();
++            w.WriteNumber("metallicFactor", 0.0); w.WriteNumber("roughnessFactor", 0.9);
++            w.WriteEndObject();
++        }
++        if (material.Alpha < 1f) w.WriteString("alphaMode", "BLEND");
++        if (material.DoubleSided) w.WriteBoolean("doubleSided", true);
++        w.WriteEndObject();
++    }
+ }
+diff --git a/tests/GtaAll.Viewer.Tests/ModelGltfAttributesTests.cs b/tests/GtaAll.Viewer.Tests/ModelGltfAttributesTests.cs
+new file mode 100644
+index 0000000..0511b60
+--- /dev/null
++++ b/tests/GtaAll.Viewer.Tests/ModelGltfAttributesTests.cs
+@@ -0,0 +1,211 @@
++using System.Buffers.Binary;
++using System.Security.Cryptography;
++using System.Text;
++using System.Text.Json;
++using System.Text.Json.Nodes;
++using GtaAll.Core.Media;
++using GtaAll.Models;
++using static T;
++
++/// <summary>
++/// glTF et GLB : coordonnées de texture, tangentes et matériaux (fiche M-4). Le lecteur les charge dans MeshData, l'écrivain les écrit, et un
++/// maillage sans UV, tangente ni matériau produit exactement les mêmes octets qu'avant (empreintes SHA-256 relevées avant la refonte).
++/// </summary>
++static class ModelGltfAttributesTests
++{
++    static float[] Series(int count, float start, float step = 0.0625f) => Enumerable.Range(0, count).Select(i => start + i * step).ToArray();
++
++    /// <summary>Boîte 1 × 2 × 3, quatre sommets par face (24 sommets, 36 indices) ; extras : UV, tangentes, matériaux et parties qui y renvoient.</summary>
++    static MeshData Box(bool normals, bool colors, bool extras = false)
++    {
++        float sx = 1, sy = 2, sz = 3;
++        var faces = new (float, float, float)[][]
++        {
++            new[] { (0f, 0f, 0f), (0f, sy, 0f), (sx, sy, 0f), (sx, 0f, 0f) }, new[] { (0f, 0f, sz), (sx, 0f, sz), (sx, sy, sz), (0f, sy, sz) },
++            new[] { (0f, 0f, 0f), (sx, 0f, 0f), (sx, 0f, sz), (0f, 0f, sz) }, new[] { (0f, sy, 0f), (0f, sy, sz), (sx, sy, sz), (sx, sy, 0f) },
++            new[] { (0f, 0f, 0f), (0f, 0f, sz), (0f, sy, sz), (0f, sy, 0f) }, new[] { (sx, 0f, 0f), (sx, sy, 0f), (sx, sy, sz), (sx, 0f, sz) },
++        };
++        var positions = new List<float>(); var indices = new List<int>();
++        foreach (var face in faces)
++        {
++            int first = positions.Count / 3;
++            foreach (var (x, y, z) in face) positions.AddRange(new[] { x, y, z });
++            indices.AddRange(new[] { first, first + 1, first + 2, first, first + 2, first + 3 });
++        }
++        if (extras)
++            return new MeshData(positions.ToArray(), indices.ToArray(), null,
++                new[] { new MeshPart("dessus", 0, 18, 0xFF0000, 0), new MeshPart("dessous", 18, 12, null, 1), new MeshPart("reste", 30, 6, 0x2244FF) }, "boîte",
++                texCoords: new[] { Series(48, 0.125f), Series(48, 0.5f, 0.015625f) }, tangents: Series(96, 1f, 0.25f),
++                materials: new[] { new MeshMaterial("Rouge", 0xFF0000), new MeshMaterial("Bleu translucide", 0x0000FF, 0.5f, true) });
++        var parts = colors ? new[] { new MeshPart("haut", 0, 18, 0xFF8800), new MeshPart("bas", 18, 18, 0x2244FF) } : null;
++        var mesh = new MeshData(positions.ToArray(), indices.ToArray(), null, parts, "boite");
++        return normals ? mesh.WithNormals() : mesh;
++    }
++
++    static byte[] Write(MeshData mesh) { using var stream = new MemoryStream(); ModelFormats.Write(mesh, "glb", stream); return stream.ToArray(); }
++
++    static string Hash(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
++
++    /// <summary>Lit un GLB sans passer par le lecteur du dépôt : (JSON, bloc binaire).</summary>
++    static (JsonDocument Json, byte[] Bin) Container(byte[] glb)
++    {
++        int jsonLength = (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12, 4));
++        var json = JsonDocument.Parse(glb.AsMemory(20, jsonLength));
++        int binStart = 20 + jsonLength + 8;
++        return (json, glb[binStart..]);
++    }
++
++    /// <summary>Valeurs flottantes d'un accesseur d'attribut (bufferView puis byteOffset de l'accesseur).</summary>
++    static float[] Accessor(JsonDocument json, byte[] bin, int accessor)
++    {
++        var a = json.RootElement.GetProperty("accessors")[accessor];
++        var view = json.RootElement.GetProperty("bufferViews")[a.GetProperty("bufferView").GetInt32()];
++        int components = a.GetProperty("type").GetString() switch { "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, _ => 1 };
++        int offset = view.GetProperty("byteOffset").GetInt32() + (a.TryGetProperty("byteOffset", out var o) ? o.GetInt32() : 0);
++        return Enumerable.Range(0, a.GetProperty("count").GetInt32() * components).Select(i => BinaryPrimitives.ReadSingleLittleEndian(bin.AsSpan(offset + i * 4, 4))).ToArray();
++    }
++
++    /// <summary>glTF à tampon intégré : un triangle (3 sommets), un jeu TEXCOORD_0 facultatif ; <paramref name="customize"/> modifie le JSON.</summary>
++    static JsonObject Gltf(Action<JsonObject>? customize = null, float[]? uv = null)
++    {
++        var buffer = new byte[36 + 24 + 8];
++        Buffer.BlockCopy(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, 0, buffer, 0, 36);
++        Buffer.BlockCopy(uv ?? new float[] { 0, 0, 1, 0, 0, 1 }, 0, buffer, 36, 24);
++        BitConverter.GetBytes((ushort)0).CopyTo(buffer, 60); BitConverter.GetBytes((ushort)1).CopyTo(buffer, 62); BitConverter.GetBytes((ushort)2).CopyTo(buffer, 64);
++        var root = JsonNode.Parse($$"""
++        {
++          "asset": { "version": "2.0" },
++          "buffers": [ { "byteLength": 68, "uri": "data:application/octet-stream;base64,{{Convert.ToBase64String(buffer)}}" } ],
++          "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 24 }, { "buffer": 0, "byteOffset": 60, "byteLength": 6 } ],
++          "accessors": [
++            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0] },
++            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" },
++            { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" } ],
++          "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0, "TEXCOORD_0": 1 }, "indices": 2 } ] } ],
++          "nodes": [ { "mesh": 0 } ], "scenes": [ { "nodes": [0] } ], "scene": 0
++        }
++        """)!.AsObject();
++        customize?.Invoke(root);
++        return root;
++    }
++
++    static JsonObject Also(this JsonObject node, Action<JsonObject> change) { change(node); return node; }
++
++    static MeshData Read(JsonObject gltf) => ModelFormats.Read(Encoding.UTF8.GetBytes(gltf.ToJsonString()), ".gltf").Mesh;
++
++    public static void Run()
++    {
++        // ---------------- compatibilité : sans UV ni matériau, les octets d'avant M-4 ----------------
++        Check(Hash(Write(Box(false, false))) == "cba48809b27dca903e53021d90a9e92db937b1a1cb606d884f38e603ad309ac8"
++              && Hash(Write(Box(true, false))) == "0c4fe2eac0882300bc645e515dcd6c561019adf8d59fe818b7d1b5658e160c73"
++              && Hash(Write(Box(true, true))) == "c7f73527966a2f7b7a8abc7b4bc7d4501cccc06319522a811a5ab0fe4e720a98"
++              && Hash(Write(Box(false, true))) == "992d8f69304cfb2ec17a9a9fd4a583f083c75ff30c05ffc2450dd565e56ec5a8",
++            "GLB : un maillage sans UV, tangente ni matériau (simple, avec normales, avec couleurs) est écrit octet pour octet comme avant M-4");
++
++        // ---------------- écriture : ce qui est dans le fichier, lu sans passer par notre lecteur ----------------
++        var textured = Box(false, false, extras: true);
++        var glb = Write(textured);
++        var (json, bin) = Container(glb);
++        var primitive = json.RootElement.GetProperty("meshes")[0].GetProperty("primitives")[0];
++        var attributes = primitive.GetProperty("attributes");
++        bool hasUv0 = attributes.TryGetProperty("TEXCOORD_0", out var uv0), hasUv1 = attributes.TryGetProperty("TEXCOORD_1", out var uv1);
++        bool hasTangent = attributes.TryGetProperty("TANGENT", out var tangent);
++        Check(hasUv0 && hasUv1 && hasTangent, "GLB écrit : les primitives déclarent TEXCOORD_0, TEXCOORD_1 et TANGENT");
++        Check(Accessor(json, bin, uv0.GetInt32()).SequenceEqual(textured.TexCoords[0]) && Accessor(json, bin, uv1.GetInt32()).SequenceEqual(textured.TexCoords[1]),
++            "GLB écrit : les deux jeux de coordonnées de texture sont dans le binaire, valeur pour valeur");
++        Check(Accessor(json, bin, tangent.GetInt32()).SequenceEqual(textured.Tangents!), "GLB écrit : les tangentes (4 nombres par sommet) sont dans le binaire, valeur pour valeur");
++        bool normalsAdded = attributes.TryGetProperty("NORMAL", out _);
++        Check(normalsAdded && Accessor(json, bin, attributes.GetProperty("NORMAL").GetInt32()).Length == textured.Positions.Length,
++            "GLB écrit : des tangentes sans normales -> les normales sont calculées et écrites (glTF exige NORMAL avec TANGENT)");
++        var materials = json.RootElement.GetProperty("materials");
++        Check(materials.GetArrayLength() == 3 && materials[0].GetProperty("name").GetString() == "Rouge" && materials[1].GetProperty("name").GetString() == "Bleu translucide"
++              && materials[1].GetProperty("alphaMode").GetString() == "BLEND" && materials[1].GetProperty("doubleSided").GetBoolean() && !materials[0].TryGetProperty("alphaMode", out _) && !materials[0].TryGetProperty("doubleSided", out _),
++            "GLB écrit : deux matériaux du maillage (le translucide en BLEND, double face) puis une couleur pour la partie sans matériau");
++        var refs = json.RootElement.GetProperty("meshes")[0].GetProperty("primitives").EnumerateArray().Select(p => p.TryGetProperty("material", out var m) ? m.GetInt32() : -1).ToArray();
++        Check(refs.SequenceEqual(new[] { 0, 1, 2 }), "GLB écrit : chaque partie renvoie à son matériau (0, 1 et la couleur ajoutée 2)");
++
++        // ---------------- aller-retour : relu par notre lecteur, champ par champ ----------------
++        var back = ModelFormats.Read(glb, ".glb").Mesh;
++        bool cornersOk = back.TriangleCount == textured.TriangleCount;
++        // le lecteur recopie les sommets pour chaque primitive : on compare coin par coin, par les indices
++        for (int k = 0; k < textured.Indices.Length && cornersOk; k++)
++        {
++            int a = textured.Indices[k], b = back.Indices[k];
++            cornersOk &= textured.Positions.AsSpan(a * 3, 3).SequenceEqual(back.Positions.AsSpan(b * 3, 3));
++            for (int set = 0; set < 2; set++) cornersOk &= textured.TexCoords[set].AsSpan(a * 2, 2).SequenceEqual(back.TexCoords[set].AsSpan(b * 2, 2));
++        }
++        Check(back.TexCoords.Count == 2 && cornersOk, "GLB -> MeshData : les deux jeux de coordonnées de texture reviennent identiques sur chaque coin de triangle");
++        Check(back.Materials.Count == 3 && back.Materials[0] == textured.Materials[0] && back.Materials[1] == textured.Materials[1]
++              && back.Materials[2] == new MeshMaterial("Matériau 2", 0x2244FF, 1f, false),
++            "GLB -> MeshData : matériaux relus (nom, couleur, opacité, double face) ; la couleur de partie est devenue le matériau « Matériau 2 »");
++        Check(back.Parts.Select(p => p.MaterialIndex).SequenceEqual(new int?[] { 0, 1, 2 }) && back.Parts.Select(p => p.IndexCount).SequenceEqual(textured.Parts.Select(p => p.IndexCount))
++              && back.Parts[0].Rgb == 0xFF0000 && back.Parts[2].Rgb == 0x2244FF && back.VertexCount == textured.VertexCount,
++            "GLB -> MeshData : parties (tailles), matériaux référencés et couleurs conservés, sans recopie des sommets partagés");
++        var twice = ModelFormats.Read(Write(back), ".glb").Mesh;
++        Check(twice.Materials.SequenceEqual(back.Materials) && twice.TexCoords.Count == 2 && twice.TexCoords[0].SequenceEqual(back.TexCoords[0]) && twice.Parts.Select(p => p.MaterialIndex).SequenceEqual(back.Parts.Select(p => p.MaterialIndex)),
++            "GLB -> MeshData -> GLB -> MeshData : stable au deuxième tour");
++
++        // ---------------- lecture d'un glTF : coordonnées de texture ----------------
++        var plain = Read(Gltf());
++        Check(plain.TexCoords.Count == 1 && plain.TexCoords[0].SequenceEqual(new float[] { 0, 0, 1, 0, 0, 1 }), "glTF : TEXCOORD_0 lu (2 composantes par sommet)");
++        var secondPrimitive = Read(Gltf(g => g["meshes"]![0]!["primitives"]!.AsArray().Add(JsonNode.Parse("""{ "attributes": { "POSITION": 0 }, "indices": 2 }"""))));
++        Check(secondPrimitive.VertexCount == 6 && secondPrimitive.TexCoords.Count == 1 && secondPrimitive.TexCoords[0].Length == 12
++              && secondPrimitive.TexCoords[0][..6].SequenceEqual(new float[] { 0, 0, 1, 0, 0, 1 }) && secondPrimitive.TexCoords[0][6..].All(v => v == 0),
++            "glTF : une primitive sans UV reçoit (0, 0) pour ses sommets quand une autre en a");
++        var onlySecondSet = Read(Gltf(g => { var a = g["meshes"]![0]!["primitives"]![0]!["attributes"]!.AsObject(); a.Remove("TEXCOORD_0"); a["TEXCOORD_1"] = 1; }));
++        Check(onlySecondSet.TexCoords.Count == 1 && onlySecondSet.TexCoords[0].SequenceEqual(new float[] { 0, 0, 1, 0, 0, 1 }), "glTF : TEXCOORD_1 sans TEXCOORD_0 -> un seul jeu, renuméroté 0");
++        var wrongType = Read(Gltf(g => { g["accessors"]![1]!["type"] = "VEC3"; g["accessors"]![1]!["count"] = 2; }));
++        Check(wrongType.TexCoords.Count == 0 && wrongType.TriangleCount == 1, "glTF : un jeu d'UV d'un autre type (VEC3) est ignoré, le modèle reste lu");
++        var notFinite = Read(Gltf(uv: new float[] { 0, 0, float.NaN, 0, 0, 1 }));
++        Check(notFinite.TexCoords.Count == 0 && notFinite.TriangleCount == 1, "glTF : un jeu d'UV contenant NaN est ignoré, le modèle reste lu (plus de refus du modèle entier)");
++        var beyondLimit = Read(Gltf(g => g["meshes"]![0]!["primitives"]![0]!["attributes"]!.AsObject()["TEXCOORD_9"] = 1));
++        Check(beyondLimit.TexCoords.Count == 1, "glTF : TEXCOORD_9 (au-delà de 8 jeux) ignoré");
++
++        // ---------------- sommets partagés entre primitives : plus de recopie par partie ----------------
++        MeshData Triangles(int parts)
++        {
++            var pos = new float[parts * 9]; var idx = new int[parts * 3]; var list = new List<MeshPart>();
++            for (int i = 0; i < parts; i++)
++            {
++                for (int k = 0; k < 3; k++) { pos[i * 9 + k * 3] = i + k; pos[i * 9 + k * 3 + 1] = k; idx[i * 3 + k] = i * 3 + k; }
++                list.Add(new MeshPart("p" + i, i * 3, 3));
++            }
++            return new MeshData(pos, idx, null, list);
++        }
++        foreach (int parts in new[] { 2, 100, 1000 })
++        {
++            var original = Triangles(parts);
++            var relu = ModelFormats.Read(Write(original), ".glb").Mesh;
++            Check(relu.VertexCount == original.VertexCount && relu.TriangleCount == original.TriangleCount && relu.Positions.SequenceEqual(original.Positions) && relu.Indices.SequenceEqual(original.Indices),
++                $"GLB à {parts} parties sur un tampon commun : relu avec {original.VertexCount:N0} sommets (avant : {original.VertexCount * (long)parts:N0}), géométrie identique");
++        }
++        var timer = System.Diagnostics.Stopwatch.StartNew();
++        var many = ModelFormats.Read(Write(Triangles(2000)), ".glb").Mesh;
++        Check(many.VertexCount == 6000 && timer.ElapsedMilliseconds < 3000, $"GLB à 2 000 parties : relu (avant : refusé comme trop volumineux) avec 6 000 sommets en {timer.ElapsedMilliseconds} ms");
++        var twoInstances = Read(Gltf(g => g["nodes"] = JsonNode.Parse("""[ { "mesh": 0 }, { "mesh": 0, "translation": [10, 0, 0] } ]"""))
++            .Also(g => g["scenes"] = JsonNode.Parse("""[ { "nodes": [0, 1] } ]""")));
++        Check(twoInstances.VertexCount == 6 && twoInstances.Positions[0] == 0 && twoInstances.Positions[9] == 10 && twoInstances.TexCoords[0].Length == 12,
++            "glTF : un même maillage instancié deux fois (translation différente) garde deux copies de ses sommets, la seconde déplacée");
++
++        // ---------------- lecture d'un glTF : matériaux ----------------
++        var withMaterials = Read(Gltf(g =>
++        {
++            g["materials"] = JsonNode.Parse("""
++            [ { "name": "Rouge", "pbrMetallicRoughness": { "baseColorFactor": [1, 0, 0, 1] } },
++              { "pbrMetallicRoughness": { "baseColorFactor": [0, 0, 1, 0.5] }, "doubleSided": true },
++              { } ]
++            """);
++            g["meshes"]![0]!["primitives"]![0]!.AsObject()["material"] = 1;
++        }));
++        Check(withMaterials.Materials.Count == 3 && withMaterials.Materials[0] == new MeshMaterial("Rouge", 0xFF0000, 1f, false) && withMaterials.Materials[1] == new MeshMaterial("Matériau 1", 0x0000FF, 0.5f, true)
++              && withMaterials.Materials[2] == new MeshMaterial("Matériau 2") && withMaterials.Parts[0].MaterialIndex == 1,
++            "glTF : matériaux lus (nom ou « Matériau i », couleur sRGB, opacité, double face), la primitive renvoie au bon");
++        var badIndex = Read(Gltf(g => { g["materials"] = JsonNode.Parse("""[ { } ]"""); g["meshes"]![0]!["primitives"]![0]!.AsObject()["material"] = 5; }));
++        var negative = Read(Gltf(g => { g["materials"] = JsonNode.Parse("""[ { } ]"""); g["meshes"]![0]!["primitives"]![0]!.AsObject()["material"] = -1; }));
++        Check(badIndex.Parts[0].MaterialIndex == null && negative.Parts[0].MaterialIndex == null && badIndex.Materials.Count == 1, "glTF : un indice de matériau hors limites ou négatif n'est pas référencé, sans exception");
++        var badColor = Read(Gltf(g => g["materials"] = JsonNode.Parse("""[ { "pbrMetallicRoughness": { "baseColorFactor": ["a", 0, 0, 1] } } ]""")));
++        Check(badColor.Materials.Count == 1 && badColor.Materials[0].BaseColorRgb == null, "glTF : une couleur de base mal formée est ignorée, le modèle reste lu");
++        var noMaterials = Read(Gltf());
++        Check(noMaterials.Materials.Count == 0 && noMaterials.Parts[0].MaterialIndex == null, "glTF : sans matériau, listes vides et aucune référence");
++    }
++}
+diff --git a/tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs b/tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs
+index c3ae135..78a51da 100644
+--- a/tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs
++++ b/tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs
+@@ -101,7 +101,7 @@ static class ModelUnreadTests
+ 
+         var uv = Triangle();
+         FirstPrimitive(uv)["attributes"]!.AsObject()["TEXCOORD_0"] = 0;
+-        Check(PreviewGltf(uv).Unread!.StartsWith("coordonnées de texture (UV) :"), "glTF : TEXCOORD_0 -> « coordonnées de texture (UV) »");
++        Check(PreviewGltf(uv).Unread == null, "glTF : TEXCOORD_0 n'est plus un élément non lu (les coordonnées de texture sont lues depuis M-4)");
+ 
+         var everything = Triangle();
+         var attributes = FirstPrimitive(everything)["attributes"]!.AsObject();
+@@ -110,7 +110,7 @@ static class ModelUnreadTests
+         everything["images"] = JsonNode.Parse("""[ { "uri": "t.png" } ]""");
+         everything["animations"] = JsonNode.Parse("""[ { "channels": [], "samplers": [] } ]""");
+         var all = PreviewGltf(everything).Unread!;
+-        var order = new[] { "coordonnées de texture (UV)", "textures", "animations", "peaux (squelette)", "cibles de morphing", "tangentes", "couleurs par sommet" };
++        var order = new[] { "textures", "animations", "peaux (squelette)", "cibles de morphing", "tangentes", "couleurs par sommet" };
+         Check(order.All(all.Contains) && order.Select(o => all.IndexOf(o, StringComparison.Ordinal)).SequenceEqual(order.Select(o => all.IndexOf(o, StringComparison.Ordinal)).OrderBy(i => i)),
+             "glTF : tous les éléments non lus sont cités, dans un ordre stable");
+         var emptyArrays = Triangle();
+diff --git a/tests/GtaAll.Viewer.Tests/Program.cs b/tests/GtaAll.Viewer.Tests/Program.cs
+index 8a0af35..b874b60 100644
+--- a/tests/GtaAll.Viewer.Tests/Program.cs
++++ b/tests/GtaAll.Viewer.Tests/Program.cs
+@@ -14,6 +14,7 @@ Console.WriteLine("== RPF9 (conformité sur archive réelle, si GTAALL_SAMPLES_D
+ Console.WriteLine("== MeshData (attributs facultatifs et copies) =="); MeshAttributesTests.Run();
+ Console.WriteLine("== Modèles : éléments non lus signalés =="); ModelUnreadTests.Run();
+ Console.WriteLine("== Modèles : axe vertical à l'export GLB =="); ModelAxisTests.Run();
++Console.WriteLine("== Modèles : UV, tangentes et matériaux glTF =="); ModelGltfAttributesTests.Run();
+ Console.WriteLine("== Inflateur (différentiel) =="); ZlibDifferentialTests.Run();
+ Console.WriteLine("== RBF et PSO =="); StructuredBinaryTests.Run();
+ Console.WriteLine("== Modèles 3D =="); ModelTests.Run();
+-- 
+2.43.0
+
+
+From 0c655b21339e90294d929578acf834f753bb8be1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 19:14:34 +0000
+Subject: [PATCH 4/4] OBJ: read and write texture coordinates (vt) (M-4)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ObjFormat ignorait les vt : un OBJ texture perdait ses coordonnees de texture a la lecture comme
+a l'ecriture (et la remarque "Éléments non lus" les signalait).
+
+Lecture : vt u [v [w]] (v absent vaut 0, w ignore ; non fini ou illisible -> InvalidDataException avec
+le numero de ligne, au lieu d'un refus tardif par MeshData), faces v/vt, v/vt/vn et v//vn, indices
+positifs ou negatifs, indice nul ou hors limites -> InvalidDataException. Un sommet est maintenant
+une combinaison (position, vt, normale) : le meme sommet avec deux vt differents donne deux sommets,
+la meme combinaison est partagee. Dans un fichier ou certaines faces ont des vt et d'autres non, les
+sommets sans vt recoivent (0, 0) ; si aucune face n'utilise de vt, pas de jeu de coordonnees.
+L'axe V d'OBJ est oriente vers le haut, celui de MeshData suit glTF (origine en haut a gauche) :
+v' = 1 - v.
+
+Ecriture : vt pour la premiere serie de coordonnees de texture (V retourne), faces v/vt/vn, v/vt, v//vn
+ou v selon ce que le maillage porte ; sans UV la sortie est inchangee. Les series suivantes ne sont
+pas ecrites (OBJ n'en gere qu'une) et un commentaire le dit. Pas de .mtl : l'ecriture d'un second
+fichier demanderait une sortie multi-fichiers.
+
+"Éléments non lus" ne liste plus les vt, seulement la bibliotheque .mtl.
+
+Verifie hors de C# : trimesh relit l'OBJ ecrit (24 sommets, 24 UV) avec des vt = (u, 1 - v) de nos UV
+et le volume 6,0.
+
+Tests (ModelObjUvTests, +17 ; ModelUnreadTests ajuste) : ecriture avec et sans normales, sans UV,
+second jeu signale ; aller-retour a 2e-7 pres ; inversion de V ; v/vt, v/vt/vn, indices negatifs, vt a 1
+ou 3 composantes, sommets scindes ou partages, mixte, vt inutilises ; erreurs (illisible, vide, NaN,
+Infinity, hors limites, nul, aucun vt defini).
+---
+ src/GtaAll.Models/ObjFormat.cs                | 61 ++++++++++----
+ tests/GtaAll.Viewer.Tests/ModelObjUvTests.cs  | 83 +++++++++++++++++++
+ tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs |  7 +-
+ tests/GtaAll.Viewer.Tests/Program.cs          |  1 +
+ 4 files changed, 133 insertions(+), 19 deletions(-)
+ create mode 100644 tests/GtaAll.Viewer.Tests/ModelObjUvTests.cs
+
+diff --git a/src/GtaAll.Models/ObjFormat.cs b/src/GtaAll.Models/ObjFormat.cs
+index b2b96d0..6fe9c59 100644
+--- a/src/GtaAll.Models/ObjFormat.cs
++++ b/src/GtaAll.Models/ObjFormat.cs
+@@ -5,7 +5,8 @@ namespace GtaAll.Models;
+ 
+ /// <summary>
+ /// Wavefront OBJ : sommets, normales, faces à n côtés (triangulées en éventail : correct pour les polygones convexes), indices négatifs (relatifs),
+-/// groupes et matériaux (conservés comme parties, sans couleur). Les textures et le fichier .mtl ne sont pas lus : leur présence est signalée.
++/// groupes et matériaux (conservés comme parties, sans couleur), coordonnées de texture vt (une série ; l'axe V, orienté vers le haut dans OBJ, est
++/// ramené à la convention de MeshData, celle de glTF, par v' = 1 − v). Les textures et le fichier .mtl ne sont pas lus : leur présence est signalée.
+ /// </summary>
+ internal static class ObjFormat
+ {
+@@ -13,13 +14,13 @@ internal static class ObjFormat
+ 
+     public static ParseResult Parse(byte[] data)
+     {
+-        var pos = new List<float>(); var nor = new List<float>();
+-        var outPos = new List<float>(); var outNor = new List<float>(); var idx = new List<int>();
+-        var map = new Dictionary<long, int>();
++        var pos = new List<float>(); var nor = new List<float>(); var tex = new List<float>();
++        var outPos = new List<float>(); var outNor = new List<float>(); var outUv = new List<float>(); var idx = new List<int>();
++        var map = new Dictionary<(int Position, int TexCoord, int Normal), int>();
+         var parts = new List<MeshPart>();
+         bool allNormals = true; string group = "", material = "", objName = "";
+         int partStart = 0, skippedLines = 0;
+-        bool sawTexCoords = false, sawMaterialLibrary = false;
++        bool anyUv = false, sawMaterialLibrary = false;
+ 
+         void ClosePart()
+         {
+@@ -47,12 +48,13 @@ internal static class ObjFormat
+                 while (LineReader.Token(ref rest, out var t))
+                 {
+                     if (t[0] == (byte)'#') break;   // commentaire en fin de ligne : hors spécification stricte mais fréquent
+-                    ParseFaceVertex(t, pos.Count / 3, nor.Count / 3, lr.LineNumber, out int vi, out int ni);
+-                    long key = ((long)vi << 32) | (uint)(ni + 1);
+-                    if (!map.TryGetValue(key, out int o))
++                    ParseFaceVertex(t, pos.Count / 3, tex.Count / 2, nor.Count / 3, lr.LineNumber, out int vi, out int ti, out int ni);
++                    if (!map.TryGetValue((vi, ti, ni), out int o))
+                     {
+-                        o = outPos.Count / 3; map[key] = o;
++                        o = outPos.Count / 3; map[(vi, ti, ni)] = o;
+                         outPos.Add(pos[vi * 3]); outPos.Add(pos[vi * 3 + 1]); outPos.Add(pos[vi * 3 + 2]);
++                        if (ti >= 0) { outUv.Add(tex[ti * 2]); outUv.Add((float)(1.0 - tex[ti * 2 + 1])); anyUv = true; }
++                        else { outUv.Add(0); outUv.Add(0); }
+                         if (ni >= 0) { outNor.Add(nor[ni * 3]); outNor.Add(nor[ni * 3 + 1]); outNor.Add(nor[ni * 3 + 2]); }
+                         else { allNormals = false; outNor.Add(0); outNor.Add(0); outNor.Add(0); }
+                     }
+@@ -68,7 +70,17 @@ internal static class ObjFormat
+                 var name = Encoding.UTF8.GetString(LineReader.Trim(rest));
+                 if (cmd.SequenceEqual("usemtl"u8)) material = name; else { group = name; if (cmd[0] == (byte)'o' && objName.Length == 0) objName = name; }
+             }
+-            else if (cmd.SequenceEqual("vt"u8)) sawTexCoords = true;
++            else if (cmd.SequenceEqual("vt"u8))
++            {
++                // u [v [w]] : v absent vaut 0, w (profondeur) est ignoré
++                if (!LineReader.Token(ref rest, out var uToken) || !LineReader.ParseFloat(uToken, out var u) || !float.IsFinite(u))
++                    throw new InvalidDataException($"OBJ ligne {lr.LineNumber} : coordonnée de texture invalide.");
++                float vCoord = 0;
++                if (LineReader.Token(ref rest, out var vToken) && (!LineReader.ParseFloat(vToken, out vCoord) || !float.IsFinite(vCoord)))
++                    throw new InvalidDataException($"OBJ ligne {lr.LineNumber} : coordonnée de texture invalide.");
++                tex.Add(u); tex.Add(vCoord);
++                if (tex.Count / 2 > MeshLimits.MaxVertices) throw new NotSupportedException($"Trop de coordonnées de texture (maximum {MeshLimits.MaxVertices:N0}).");
++            }
+             else if (cmd.SequenceEqual("mtllib"u8)) sawMaterialLibrary = true;
+             // s, l, p… : ignorés
+         }
+@@ -87,29 +99,37 @@ internal static class ObjFormat
+             }
+         }
+         var partList = parts.Count > MaxParts ? null : parts;   // trop de parties : une seule (un menu de milliers de lignes serait inutilisable)
+-        var mesh = new MeshData(outPos.ToArray(), idx.ToArray(), normals, partList, objName);
++        // Des sommets de faces sans vt dans un fichier où d'autres en ont reçoivent (0, 0) ; si aucune face n'utilise de vt, pas de jeu de coordonnées.
++        var mesh = new MeshData(outPos.ToArray(), idx.ToArray(), normals, partList, objName, texCoords: anyUv ? new[] { outUv.ToArray() } : null);
+         var unread = new List<string>();
+-        if (sawTexCoords) unread.Add("coordonnées de texture (vt)");
+         if (sawMaterialLibrary) unread.Add("bibliothèque de matériaux (.mtl)");
+         return new ParseResult(mesh, "OBJ", ZUp: false, skippedLines > 0 ? $"{skippedLines} face(s) de moins de 3 sommets ignorée(s)." : null,
+             unread.Count == 0 ? null : string.Join(", ", unread));
+     }
+ 
+-    private static void ParseFaceVertex(ReadOnlySpan<byte> t, int posCount, int norCount, int line, out int vi, out int ni)
++    private static void ParseFaceVertex(ReadOnlySpan<byte> t, int posCount, int texCount, int norCount, int line, out int vi, out int ti, out int ni)
+     {
+         // formes : v, v/vt, v//vn, v/vt/vn ; indices à partir de 1, ou négatifs (relatifs à la fin)
+         int s1 = t.IndexOf((byte)'/');
+         var vTok = s1 < 0 ? t : t[..s1];
+-        ReadOnlySpan<byte> nTok = default;
++        ReadOnlySpan<byte> tTok = default, nTok = default;
+         if (s1 >= 0)
+         {
+             var after = t[(s1 + 1)..];
+             int s2 = after.IndexOf((byte)'/');
+-            if (s2 >= 0) nTok = after[(s2 + 1)..];
++            if (s2 >= 0) { tTok = after[..s2]; nTok = after[(s2 + 1)..]; }
++            else tTok = after;
+         }
+         if (!LineReader.ParseInt(vTok, out int v) || v == 0) throw new InvalidDataException($"OBJ ligne {line} : indice de sommet invalide.");
+         vi = v > 0 ? v - 1 : posCount + v;
+         if ((uint)vi >= (uint)posCount) throw new InvalidDataException($"OBJ ligne {line} : indice de sommet hors limites ({v}, {posCount} sommets définis).");
++        ti = -1;
++        if (tTok.Length > 0)
++        {
++            if (!LineReader.ParseInt(tTok, out int tx) || tx == 0) throw new InvalidDataException($"OBJ ligne {line} : indice de coordonnée de texture invalide.");
++            ti = tx > 0 ? tx - 1 : texCount + tx;
++            if ((uint)ti >= (uint)texCount) throw new InvalidDataException($"OBJ ligne {line} : indice de coordonnée de texture hors limites ({tx}, {texCount} définie(s)).");
++        }
+         ni = -1;
+         if (nTok.Length > 0)
+         {
+@@ -126,13 +146,22 @@ internal static class ObjFormat
+         for (int i = 0; i < m.Positions.Length; i += 3) w.WriteLine($"v {Fmt.F(m.Positions[i])} {Fmt.F(m.Positions[i + 1])} {Fmt.F(m.Positions[i + 2])}");
+         if (m.Normals != null)
+             for (int i = 0; i < m.Normals.Length; i += 3) w.WriteLine($"vn {Fmt.F(m.Normals[i])} {Fmt.F(m.Normals[i + 1])} {Fmt.F(m.Normals[i + 2])}");
++        // OBJ n'a qu'une série de coordonnées de texture : la première ; V est retourné (1 − v) pour la convention OBJ, origine en bas à gauche.
++        bool hasUv = m.TexCoords.Count > 0;
++        if (hasUv)
++        {
++            var uv = m.TexCoords[0];
++            for (int i = 0; i < uv.Length; i += 2) w.WriteLine($"vt {Fmt.F(uv[i])} {Fmt.F((float)(1.0 - uv[i + 1]))}");
++            if (m.TexCoords.Count > 1) w.WriteLine($"# {m.TexCoords.Count - 1} autre(s) jeu(x) de coordonnées de texture non écrit(s) : OBJ n'en gère qu'un");
++        }
+         foreach (var part in m.Parts)
+         {
+             w.WriteLine("g " + new string(part.Name.Select(c => char.IsWhiteSpace(c) || char.IsControl(c) ? '_' : c).ToArray()));
+             for (int k = part.StartIndex; k < part.StartIndex + part.IndexCount; k += 3)
+             {
+                 int a = m.Indices[k] + 1, b = m.Indices[k + 1] + 1, c = m.Indices[k + 2] + 1;
+-                w.WriteLine(m.Normals != null ? $"f {a}//{a} {b}//{b} {c}//{c}" : $"f {a} {b} {c}");
++                string Corner(int i) => hasUv ? (m.Normals != null ? $"{i}/{i}/{i}" : $"{i}/{i}") : (m.Normals != null ? $"{i}//{i}" : $"{i}");
++                w.WriteLine($"f {Corner(a)} {Corner(b)} {Corner(c)}");
+             }
+         }
+     }
+diff --git a/tests/GtaAll.Viewer.Tests/ModelObjUvTests.cs b/tests/GtaAll.Viewer.Tests/ModelObjUvTests.cs
+new file mode 100644
+index 0000000..372822a
+--- /dev/null
++++ b/tests/GtaAll.Viewer.Tests/ModelObjUvTests.cs
+@@ -0,0 +1,83 @@
++using System.Text;
++using GtaAll.Core.Media;
++using GtaAll.Models;
++using static T;
++
++/// <summary>
++/// Coordonnées de texture OBJ (fiche M-4) : lues (vt, une série) et écrites (vt et faces v/vt/vn). L'axe V d'OBJ est orienté vers le haut ; MeshData suit
++/// glTF, origine en haut à gauche : v' = 1 − v dans les deux sens.
++/// </summary>
++static class ModelObjUvTests
++{
++    static bool Near(float a, float b) => Math.Abs(a - b) <= 2e-7f;
++
++    static MeshData Read(string obj) => ModelFormats.Read(Encoding.UTF8.GetBytes(obj), ".obj").Mesh;
++
++    static bool Throws<TEx>(Action action) where TEx : Exception { try { action(); return false; } catch (TEx) { return true; } }
++
++    static string WriteText(MeshData mesh) { using var stream = new MemoryStream(); ModelFormats.Write(mesh, "obj", stream); return Encoding.UTF8.GetString(stream.ToArray()); }
++
++    /// <summary>Deux triangles qui partagent une arête (4 sommets), avec un jeu d'UV (et un second pour vérifier qu'il est signalé non écrit).</summary>
++    static MeshData Quad(bool normals, bool secondSet = false)
++    {
++        var pos = new float[] { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0 };
++        var uv = new float[] { 0.25f, 0.125f, 0.75f, 0.125f, 0.75f, 0.875f, 0.25f, 0.875f };
++        var sets = secondSet ? new[] { uv, new float[] { 0, 0, 1, 0, 1, 1, 0, 1 } } : new[] { uv };
++        var mesh = new MeshData(pos, new[] { 0, 1, 2, 0, 2, 3 }, null, null, "quad", texCoords: sets);
++        return normals ? mesh.WithNormals() : mesh;
++    }
++
++    public static void Run()
++    {
++        // ---------------- écriture ----------------
++        var withNormals = WriteText(Quad(true));
++        Check(withNormals.Split('\n').Count(l => l.StartsWith("vt ")) == 4 && withNormals.Contains("f 1/1/1 2/2/2 3/3/3") && withNormals.Contains("vt 0.25 0.875"),
++            "OBJ écrit : un vt par sommet (V retourné : 0,125 -> 0,875) et des faces v/vt/vn");
++        var uvOnly = WriteText(Quad(false));
++        Check(uvOnly.Contains("f 1/1 2/2 3/3") && !uvOnly.Contains("vn "), "OBJ écrit : sans normales, faces v/vt");
++        var noUv = WriteText(new MeshData(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, new[] { 0, 1, 2 }));
++        Check(!noUv.Contains("vt ") && noUv.Contains("f 1 2 3"), "OBJ écrit : sans UV, aucun vt et faces v, comme avant");
++        Check(WriteText(Quad(false, secondSet: true)).Contains("# 1 autre(s) jeu(x) de coordonnées de texture non écrit(s)"), "OBJ écrit : un second jeu de coordonnées de texture est signalé non écrit (OBJ n'en gère qu'un)");
++
++        // ---------------- aller-retour ----------------
++        foreach (bool normals in new[] { true, false })
++        {
++            var original = Quad(normals);
++            var back = Read(WriteText(original));
++            bool same = back.VertexCount == original.VertexCount && back.TexCoords.Count == 1 && back.Indices.SequenceEqual(original.Indices);
++            for (int i = 0; i < original.TexCoords[0].Length && same; i++) same &= Near(back.TexCoords[0][i], original.TexCoords[0][i]);
++            Check(same && back.Positions.SequenceEqual(original.Positions), $"OBJ aller-retour ({(normals ? "avec" : "sans")} normales) : sommets, indices et coordonnées de texture retrouvés (à 2e-7 près)");
++        }
++
++        // ---------------- lecture ----------------
++        var flipped = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.25 0.75\nvt 0.5 0.5\nvt 1 1\nf 1/1 2/2 3/3\n");
++        Check(flipped.TexCoords.Count == 1 && Near(flipped.TexCoords[0][0], 0.25f) && Near(flipped.TexCoords[0][1], 0.25f) && Near(flipped.TexCoords[0][3], 0.5f) && Near(flipped.TexCoords[0][5], 0f),
++            "OBJ lu : V est retourné (vt 0,25 0,75 -> UV 0,25 0,25), forme v/vt");
++        var full = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1/1 2/2/1 3/3/1\n");
++        Check(full.TexCoords.Count == 1 && full.HasNormals && full.VertexCount == 3, "OBJ lu : forme v/vt/vn");
++        var negative = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.1 0.2\nvt 0.3 0.4\nvt 0.5 0.6\nf -3/-3 -2/-2 -1/-1\n");
++        Check(negative.TexCoords[0].Length == 6 && Near(negative.TexCoords[0][0], 0.1f) && Near(negative.TexCoords[0][1], 0.8f) && Near(negative.TexCoords[0][4], 0.5f),
++            "OBJ lu : indices négatifs (relatifs à la fin) pour vt");
++        var shortAndLong = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.5\nvt 0.25 0.25 0.9\nvt 1 0\nf 1/1 2/2 3/3\n");
++        Check(Near(shortAndLong.TexCoords[0][0], 0.5f) && Near(shortAndLong.TexCoords[0][1], 1f) && Near(shortAndLong.TexCoords[0][2], 0.25f) && Near(shortAndLong.TexCoords[0][3], 0.75f),
++            "OBJ lu : vt à une composante (v = 0) ou à trois (la 3e est ignorée)");
++        var splitByUv = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvt 0.5 0.5\nf 1/1 2/2 3/3\nf 2/4 4/4 3/3\n");
++        Check(splitByUv.VertexCount == 5, "OBJ lu : le même sommet avec deux vt différents donne deux sommets (1/1 et 2/2 et 2/4 : 5 combinaisons, 4 positions)");
++        var shared = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\nf 1/1 2/2 3/3\nf 2/2 4/4 3/3\n");
++        Check(shared.VertexCount == 4, "OBJ lu : la même combinaison v/vt est partagée (4 sommets pour deux triangles)");
++        var mixed = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0.5 0.5\nf 1/1 2/1 3/1\nf 2 4 3\n");
++        Check(mixed.TexCoords.Count == 1 && mixed.TexCoords[0].Length == mixed.VertexCount * 2 && mixed.TexCoords[0].Skip(6).All(v => v == 0),
++            "OBJ lu : des sommets sans vt dans un fichier qui en a reçoivent (0, 0)");
++        var unused = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.5 0.5\nf 1 2 3\n");
++        Check(unused.TexCoords.Count == 0, "OBJ lu : des vt que aucune face n'utilise ne créent pas de jeu de coordonnées");
++
++        // ---------------- erreurs ----------------
++        const string head = "v 0 0 0\nv 1 0 0\nv 0 1 0\n";
++        Check(Throws<InvalidDataException>(() => Read(head + "vt abc 0\nf 1 2 3\n")) && Throws<InvalidDataException>(() => Read(head + "vt\nf 1 2 3\n")),
++            "OBJ : vt illisible ou vide -> InvalidDataException");
++        Check(Throws<InvalidDataException>(() => Read(head + "vt NaN 0\nf 1 2 3\n")) && Throws<InvalidDataException>(() => Read(head + "vt 0 Infinity\nf 1 2 3\n")),
++            "OBJ : vt non fini (NaN, Infinity) -> InvalidDataException, pas de refus tardif par MeshData");
++        Check(Throws<InvalidDataException>(() => Read(head + "vt 0 0\nf 1/2 2/1 3/1\n")) && Throws<InvalidDataException>(() => Read(head + "vt 0 0\nf 1/0 2/1 3/1\n"))
++              && Throws<InvalidDataException>(() => Read(head + "f 1/1 2/1 3/1\n")), "OBJ : indice de vt hors limites, nul, ou sans aucun vt défini -> InvalidDataException");
++    }
++}
+diff --git a/tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs b/tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs
+index 78a51da..e076764 100644
+--- a/tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs
++++ b/tests/GtaAll.Viewer.Tests/ModelUnreadTests.cs
+@@ -121,9 +121,10 @@ static class ModelUnreadTests
+         const string cube = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+         Check(Preview(registry, "a.obj", Encoding.UTF8.GetBytes(cube)).Unread == null, "OBJ simple : aucune ligne « Éléments non lus »");
+         var withVt = Preview(registry, "b.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl rouge\nf 1/1 2/2 3/3\n"));
+-        Check(withVt.Content is ModelContent { Mesh.TriangleCount: 1 } && withVt.Unread!.StartsWith("coordonnées de texture (vt), bibliothèque de matériaux (.mtl) :"), "OBJ avec vt et mtllib : les deux sont signalés");
+-        Check(Preview(registry, "c.obj", Encoding.UTF8.GetBytes("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/1 3/1\n")).Unread!.StartsWith("coordonnées de texture (vt) :")
+-              && Preview(registry, "d.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\n" + cube)).Unread!.StartsWith("bibliothèque de matériaux (.mtl) :"), "OBJ : vt seul, ou mtllib seul");
++        Check(withVt.Content is ModelContent { Mesh.TriangleCount: 1, Mesh.HasTexCoords: true } && withVt.Unread!.StartsWith("bibliothèque de matériaux (.mtl) :") && !withVt.Unread.Contains("vt"),
++            "OBJ avec vt et mtllib : les vt sont lus (plus signalés), seule la bibliothèque .mtl reste non lue");
++        Check(Preview(registry, "c.obj", Encoding.UTF8.GetBytes("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/1 3/1\n")).Unread == null
++              && Preview(registry, "d.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\n" + cube)).Unread!.StartsWith("bibliothèque de matériaux (.mtl) :"), "OBJ : vt seul -> rien de non lu ; mtllib seul -> la bibliothèque .mtl");
+ 
+         // ---------------- PLY ----------------
+         const string plyBody = "element face 1\nproperty list uchar int vertex_indices\nend_header\n";
+diff --git a/tests/GtaAll.Viewer.Tests/Program.cs b/tests/GtaAll.Viewer.Tests/Program.cs
+index b874b60..c2315f6 100644
+--- a/tests/GtaAll.Viewer.Tests/Program.cs
++++ b/tests/GtaAll.Viewer.Tests/Program.cs
+@@ -15,6 +15,7 @@ Console.WriteLine("== MeshData (attributs facultatifs et copies) =="); MeshAttri
+ Console.WriteLine("== Modèles : éléments non lus signalés =="); ModelUnreadTests.Run();
+ Console.WriteLine("== Modèles : axe vertical à l'export GLB =="); ModelAxisTests.Run();
+ Console.WriteLine("== Modèles : UV, tangentes et matériaux glTF =="); ModelGltfAttributesTests.Run();
++Console.WriteLine("== Modèles : coordonnées de texture OBJ =="); ModelObjUvTests.Run();
+ Console.WriteLine("== Inflateur (différentiel) =="); ZlibDifferentialTests.Run();
+ Console.WriteLine("== RBF et PSO =="); StructuredBinaryTests.Run();
+ Console.WriteLine("== Modèles 3D =="); ModelTests.Run();
+-- 
+2.43.0
+
