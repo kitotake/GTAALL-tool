@@ -1,0 +1,10 @@
+1fa060969ee8  src/GtaAll.Rage/GtaAll.Rage.csproj
+3edf7a62aa64  src/GtaAll.Rage/Resources/RagePointer.cs
+fc2a38d520e6  src/GtaAll.Rage/Resources/RageResourcePages.cs
+f22b6240a202  src/GtaAll.Rage/Resources/RageResourceSplitter.cs
+6c08ba49f571  src/GtaAll.Rage/Resources/Rpf9EntryStreams.cs
+68d9cfd698ea  tests/GtaAll.Viewer.Tests/RageHardeningTests.cs
+649e377a1afe  tests/GtaAll.Viewer.Tests/RageResourceTests.cs
+7c1aa30db687  tests/GtaAll.Viewer.Tests/Rpf9ConformanceTests.cs
+605ed831ef0c  tests/GtaAll.Viewer.Tests/Rpf9EntryInfoTests.cs
+39832accb8dc  tests/GtaAll.Viewer.Tests/Rpf9RobustnessTests.cs

@@ -5,7 +5,7 @@ namespace GtaAll.Models;
 
 /// <summary>
 /// Wavefront OBJ : sommets, normales, faces à n côtés (triangulées en éventail : correct pour les polygones convexes), indices négatifs (relatifs),
-/// groupes et matériaux (conservés comme parties, sans couleur). Les textures et le fichier .mtl ne sont pas lus.
+/// groupes et matériaux (conservés comme parties, sans couleur). Les textures et le fichier .mtl ne sont pas lus : leur présence est signalée.
 /// </summary>
 internal static class ObjFormat
 {
@@ -19,6 +19,7 @@ internal static class ObjFormat
         var parts = new List<MeshPart>();
         bool allNormals = true; string group = "", material = "", objName = "";
         int partStart = 0, skippedLines = 0;
+        bool sawTexCoords = false, sawMaterialLibrary = false;
 
         void ClosePart()
         {
@@ -67,7 +68,9 @@ internal static class ObjFormat
                 var name = Encoding.UTF8.GetString(LineReader.Trim(rest));
                 if (cmd.SequenceEqual("usemtl"u8)) material = name; else { group = name; if (cmd[0] == (byte)'o' && objName.Length == 0) objName = name; }
             }
-            // vt, mtllib, s, l, p… : ignorés
+            else if (cmd.SequenceEqual("vt"u8)) sawTexCoords = true;
+            else if (cmd.SequenceEqual("mtllib"u8)) sawMaterialLibrary = true;
+            // s, l, p… : ignorés
         }
         ClosePart();
         if (idx.Count == 0) throw new InvalidDataException("OBJ sans face exploitable (au moins 3 sommets par face).");
@@ -85,7 +88,11 @@ internal static class ObjFormat
         }
         var partList = parts.Count > MaxParts ? null : parts;   // trop de parties : une seule (un menu de milliers de lignes serait inutilisable)
         var mesh = new MeshData(outPos.ToArray(), idx.ToArray(), normals, partList, objName);
-        return new ParseResult(mesh, "OBJ", ZUp: false, skippedLines > 0 ? $"{skippedLines} face(s) de moins de 3 sommets ignorée(s)." : null);
+        var unread = new List<string>();
+        if (sawTexCoords) unread.Add("coordonnées de texture (vt)");
+        if (sawMaterialLibrary) unread.Add("bibliothèque de matériaux (.mtl)");
+        return new ParseResult(mesh, "OBJ", ZUp: false, skippedLines > 0 ? $"{skippedLines} face(s) de moins de 3 sommets ignorée(s)." : null,
+            unread.Count == 0 ? null : string.Join(", ", unread));
     }
 
     private static void ParseFaceVertex(ReadOnlySpan<byte> t, int posCount, int norCount, int line, out int vi, out int ni)

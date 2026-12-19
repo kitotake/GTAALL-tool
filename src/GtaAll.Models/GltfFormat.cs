@@ -7,7 +7,8 @@ namespace GtaAll.Models;
 
 /// <summary>
 /// glTF 2.0 (.glb, et .gltf à tampon intégré en base64) : géométrie seulement (positions, normales, indices ; triangles, bandes et éventails),
-/// hiérarchie de nœuds avec transformations, couleur de base des matériaux. Ni textures, ni animations, ni peaux.
+/// hiérarchie de nœuds avec transformations, couleur de base des matériaux. Ni textures, ni animations, ni peaux : leur présence est
+/// seulement signalée (ParseResult.Unread), détectée par les clés du fichier sans les décoder.
 /// Refus explicites : compression Draco/meshopt, tampons dans des fichiers externes, accesseurs « sparse ».
 /// </summary>
 internal static class GltfFormat
@@ -248,7 +249,43 @@ internal static class GltfFormat
         if (idx2.Count == 0) throw new InvalidDataException("glTF : aucun triangle (seulement des points ou des lignes ?).");
         var mesh2 = new MeshData(pos2.ToArray(), idx2.ToArray(), allNormals ? nor2.ToArray() : null, parts.Count > MaxParts ? null : parts);
         string note = ignoredModes > 0 ? $"{ignoredModes} primitive(s) de points ou de lignes ignorée(s)." : "";
-        return new ParseResult(mesh2, glb ? "glTF binaire (GLB)" : "glTF (JSON)", ZUp: false, note.Length > 0 ? note : null);
+        return new ParseResult(mesh2, glb ? "glTF binaire (GLB)" : "glTF (JSON)", ZUp: false, note.Length > 0 ? note : null, DetectUnread(root));
+    }
+
+    /// <summary>Éléments que le fichier contient et que ce lecteur ignore (fiche M-3) : repérés par la seule présence des clés glTF.</summary>
+    private static string? DetectUnread(JsonElement root)
+    {
+        static bool NonEmpty(JsonElement element, string key) =>
+            element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0;
+
+        bool uv = false, tangents = false, colors = false, joints = false, morph = false;
+        if (root.TryGetProperty("meshes", out var meshes) && meshes.ValueKind == JsonValueKind.Array)
+            foreach (var mesh in meshes.EnumerateArray())
+            {
+                if (!mesh.TryGetProperty("primitives", out var primitives) || primitives.ValueKind != JsonValueKind.Array) continue;
+                foreach (var primitive in primitives.EnumerateArray())
+                {
+                    if (primitive.TryGetProperty("attributes", out var attributes) && attributes.ValueKind == JsonValueKind.Object)
+                        foreach (var attribute in attributes.EnumerateObject())
+                        {
+                            string name = attribute.Name;
+                            if (name.StartsWith("TEXCOORD_", StringComparison.Ordinal)) uv = true;
+                            else if (name == "TANGENT") tangents = true;
+                            else if (name.StartsWith("COLOR_", StringComparison.Ordinal)) colors = true;
+                            else if (name.StartsWith("JOINTS_", StringComparison.Ordinal) || name.StartsWith("WEIGHTS_", StringComparison.Ordinal)) joints = true;
+                        }
+                    if (NonEmpty(primitive, "targets")) morph = true;
+                }
+            }
+        var found = new List<string>();
+        if (uv) found.Add("coordonnées de texture (UV)");
+        if (NonEmpty(root, "textures") || NonEmpty(root, "images")) found.Add("textures");
+        if (NonEmpty(root, "animations")) found.Add("animations");
+        if (NonEmpty(root, "skins") || joints) found.Add("peaux (squelette)");
+        if (morph) found.Add("cibles de morphing");
+        if (tangents) found.Add("tangentes");
+        if (colors) found.Add("couleurs par sommet");
+        return found.Count == 0 ? null : string.Join(", ", found);
     }
 
     private static int[] ToTriangles(int[] raw, bool strip)

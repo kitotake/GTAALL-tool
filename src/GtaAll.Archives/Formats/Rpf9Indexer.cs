@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Text;
+
 namespace GtaAll.Core.Formats;
 
 public sealed record IndexProgress(long Position, long Length, long Streams, long Entries, string? Phase = null);
@@ -15,6 +18,9 @@ public static class Rpf9Indexer
     private const int FirstWindow = 256 << 10;   // fenêtre de décodage initiale ; agrandie (×8, jusqu'à DecodeWindow) seulement si le flux est tronqué par la fenêtre
     private const int MaxInflated = 256 << 20;
     private const int HeadSize = 32;
+    private const long MinCoverageCheckBytes = 64 << 10;     // en dessous, l'alignement suffit à expliquer un écart : pas d'avertissement de couverture
+    private const double MaxUncoveredFraction = 0.25;
+    private const int MaxReportedNested = 50;
 
     public static Rpf9Index Build(string path, IProgress<IndexProgress>? progress, CancellationToken ct, bool findRawAwc = true)
     {
@@ -45,6 +51,8 @@ public static class Rpf9Indexer
         var awcDead = new bool[awcs.Count];   // AWC finalement situé à l'intérieur d'un flux zlib : écarté
 
         long pos = Align16(header.TocEnd);
+        long nestedCount = 0;                      // signatures 9FPR vues aux frontières de 4 Kio après la table des matières
+        var nestedOffsets = new List<long>();
         Rpf9Entry? cur = null;
         bool prevFull = false;
         long prevEnd = header.TocEnd;
@@ -66,6 +74,13 @@ public static class Rpf9Indexer
             bool advanced = false;
             for (int i = 0; i + 2 <= n; i += 16)
             {
+                // Sous-archive RPF9 possible (fiche P9-5) : signature 9FPR sur une frontière de 4 Kio dans ce qui n'est pas un flux déjà
+                // trouvé. Seulement signalée : son index propre n'est pas lu. Coût nul : une comparaison par frontière visitée.
+                if (((pos + i) & 0xFFF) == 0 && i + 4 <= n && scan.AsSpan(baseIdx + i, 4).SequenceEqual(Rpf9Header.Magic))
+                {
+                    nestedCount++;
+                    if (nestedOffsets.Count < MaxReportedNested) nestedOffsets.Add(pos + i);
+                }
                 if (scan[baseIdx + i] != 0x78 || scan[baseIdx + i + 1] != 0xDA) continue;
                 long at = pos + i;
 
@@ -86,15 +101,23 @@ public static class Rpf9Indexer
                 bool looksLikeStart = kind != EntryKind.Bin;
                 bool resourceMisaligned = (kind == EntryKind.Resource || kind == EntryKind.RageObj) && (at & 0xFFF) != 0x10;
                 bool awcBetween = HasLiveAwcIn(awcs, awcDead, prevEnd, at);
-                bool join = cur != null && !awcBetween && (prevFull || !looksLikeStart || resourceMisaligned);
+                // Règles de jointure (bit 1 : flux précédent plein ; bit 2 : début non reconnaissable ; bit 4 : ressource mal alignée).
+                int rules = (prevFull ? 1 : 0) | (!looksLikeStart ? 2 : 0) | (resourceMisaligned ? 4 : 0);
+                bool join = cur != null && !awcBetween && rules != 0;
 
                 if (join)
                 {
                     cur!.EndOffset = end; cur.InflatedSize += outLen; cur.StreamCount++;
+                    cur.JoinRules |= rules;
+                    idx.JoinsByRule[(rules & 1) != 0 ? 0 : (rules & 2) != 0 ? 1 : 2]++;   // une jointure compte une fois : règle principale
                 }
                 else
                 {
-                    cur = new Rpf9Entry { Offset = at, EndOffset = end, InflatedSize = outLen, StreamCount = 1, Kind = kind, Head = head };
+                    cur = new Rpf9Entry
+                    {
+                        Offset = at, EndOffset = end, InflatedSize = outLen, StreamCount = 1, Kind = kind, Head = head,
+                        InternalName = kind is EntryKind.Resource or EntryKind.RageObj ? TryReadInternalName(data, outLen) : null
+                    };
                     idx.Entries.Add(cur);
                 }
                 prevFull = outLen == 65536;
@@ -121,6 +144,21 @@ public static class Rpf9Indexer
         for (int k = 0; k < awcs.Count; k++) if (!awcDead[k]) idx.Entries.Add(awcs[k]);
         if (awcs.Count > 0) idx.Entries.Sort((a, b) => a.Offset.CompareTo(b.Offset));
 
+        // Octets de données que ni un flux zlib 78 DA ni un AWC ne couvre (fiche P9-3) : un flux zlib d'un autre niveau de compression
+        // (78 9C, 78 01, 78 5E), des données stockées ou chiffrées. Le cas « aucun flux du tout » a son propre avertissement plus bas.
+        long dataBytes = length - header.TocEnd;
+        if (dataBytes >= MinCoverageCheckBytes && (idx.StreamCount > 0 || idx.Entries.Count > 0))
+        {
+            long covered = idx.CoveredBytes + idx.Entries.Where(e => e.StreamCount == 0).Sum(e => e.CompressedSize);
+            long uncovered = Math.Max(0, dataBytes - covered);
+            if (uncovered > dataBytes * MaxUncoveredFraction)
+                idx.Warnings.Add($"{100.0 * uncovered / dataBytes:0} % des octets de données ({uncovered:N0} sur {dataBytes:N0}) ne sont couverts par aucun flux zlib 78 DA ni AWC : "
+                    + "autres niveaux de compression zlib (78 9C, 78 01, 78 5E), données stockées ou chiffrées possibles ; ces octets ne sont pas indexés.");
+        }
+        if (nestedCount > 0)
+            idx.Warnings.Add($"{nestedCount:N0} signature(s) 9FPR aux frontières de 4 Kio (premières : {string.Join(", ", nestedOffsets.Take(5).Select(o => $"0x{o:X}"))}) : "
+                + "sous-archive(s) RPF9 possible(s), non explorée(s) ; leur contenu est traité comme des flux zlib ordinaires.");
+
         if (idx.StreamCount == 0 && idx.Entries.Count == 0 && length > header.TocEnd)
         {
             double e = DataEntropy(h, header.TocEnd, length);
@@ -132,6 +170,40 @@ public static class Rpf9Indexer
     }
 
     private static long Align16(long v) => (v + 15) & ~15L;
+
+    private const int InternalNamePointerOffset = 0xA8;
+    private const int MaxInternalNameLength = 120;
+
+    /// <summary>
+    /// Nom interne d'une ressource (fiche P9-1) : u64 à +0xA8 de la page système = pointeur 0x5… vers une chaîne ASCII terminée par NUL de la
+    /// forme « nom.#xx » (#dr, #td, #ft…). Description tierce, non confirmée par le code du jeu : non vérifié sur échantillon réel. Seul le
+    /// premier flux (déjà décompressé pour la classification) est lu ; un nom situé dans un flux système supplémentaire reste inconnu.
+    /// Tout ce qui ne ressemble pas exactement à un nom est refusé : mieux vaut aucun nom qu'un faux nom.
+    /// </summary>
+    private static string? TryReadInternalName(byte[] data, int length)
+    {
+        if (length < InternalNamePointerOffset + 8) return null;
+        ulong pointer = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(InternalNamePointerOffset, 8));
+        if (pointer > uint.MaxValue || (pointer >> 28) != 5) return null;
+        int start = (int)(pointer & 0x0FFFFFFF);
+        if (start >= length) return null;
+
+        int limit = Math.Min(length, start + MaxInternalNameLength + 1);
+        int end = start;
+        while (end < limit && data[end] != 0) end++;
+        if (end == limit) return null;                       // pas de terminateur dans la limite
+        for (int i = start; i < end; i++)
+            if (data[i] < 0x20 || data[i] > 0x7E) return null;
+
+        string name = Encoding.ASCII.GetString(data, start, end - start);
+        int hash = name.LastIndexOf(".#", StringComparison.Ordinal);
+        if (hash < 1) return null;
+        int suffix = name.Length - hash - 2;
+        if (suffix is < 2 or > 3) return null;
+        for (int i = hash + 2; i < name.Length; i++)
+            if (name[i] is < 'a' or > 'z') return null;
+        return name;
+    }
 
     // Les AWC sont triés par offset croissant (ordre de découverte).
     private static int LowerBound(List<Rpf9Entry> awcs, long offset)

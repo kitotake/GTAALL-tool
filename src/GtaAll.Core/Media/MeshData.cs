@@ -7,18 +7,41 @@ public static class MeshLimits
     public const int MaxTriangles = 8_000_000;
     /// <summary>Au-delà, l'aperçu 3D est refusé (la fenêtre WPF devient inutilisable) ; la conversion reste possible.</summary>
     public const int MaxPreviewTriangles = 2_000_000;
+    /// <summary>Jeux de coordonnées de texture par sommet (TEXCOORD_0…7 en glTF).</summary>
+    public const int MaxTexCoordSets = 8;
+    /// <summary>Les indices d'os sont des u16 (au-delà de 255 os, un u8 ne suffit plus).</summary>
+    public const int MaxBones = 65_536;
+    public const int MaxMaterials = 65_536;
 }
 
-/// <summary>Sous-ensemble contigu d'indices (une primitive glTF, un groupe OBJ…), avec une couleur facultative (0xRRGGBB, sRGB).</summary>
-public sealed record MeshPart(string Name, int StartIndex, int IndexCount, uint? Rgb = null);
+/// <summary>
+/// Sous-ensemble contigu d'indices (une primitive glTF, un groupe OBJ…), avec une couleur facultative (0xRRGGBB, sRGB)
+/// et un matériau facultatif (indice dans <see cref="MeshData.Materials"/>).
+/// </summary>
+public sealed record MeshPart(string Name, int StartIndex, int IndexCount, uint? Rgb = null, int? MaterialIndex = null);
+
+/// <summary>Matériau d'un maillage : couleur de base (0xRRGGBB, sRGB), opacité (0 à 1) et double face. Les textures viendront avec les décodeurs.</summary>
+public sealed record MeshMaterial(string Name, uint? BaseColorRgb = null, float Alpha = 1f, bool DoubleSided = false);
+
+/// <summary>
+/// Os d'un squelette. <paramref name="Parent"/> : indice d'un autre os, ou -1 pour une racine.
+/// <paramref name="InverseBind"/> : matrice 4×4 de repos inverse, 16 nombres, colonne par colonne (comme glTF).
+/// </summary>
+public sealed record MeshBone(string Name, int Parent, float[] InverseBind);
 
 /// <summary>
 /// Maillage triangulaire : positions et normales (xyz entrelacés), indices de triangles. Immuable après construction ;
 /// toutes les valeurs sont validées (indices dans les bornes, nombres finis) : un modèle corrompu est refusé ici, jamais au rendu.
+/// Attributs facultatifs, tous validés de la même façon : coordonnées de texture (jusqu'à 8 jeux, 2 nombres par sommet), tangentes
+/// (4 nombres par sommet : xyz et signe), influences d'os (4 indices u16 et 4 poids par sommet), matériaux et squelette.
+/// Un attribut absent est null (tableaux) ou vide (listes). Toute méthode qui reconstruit un maillage doit recopier chacun d'eux :
+/// voir <see cref="Gather"/> et le test de copie qui échoue si un champ est ajouté sans être couvert.
 /// </summary>
 public sealed class MeshData
 {
-    public MeshData(float[] positions, int[] indices, float[]? normals = null, IReadOnlyList<MeshPart>? parts = null, string? name = null)
+    public MeshData(float[] positions, int[] indices, float[]? normals = null, IReadOnlyList<MeshPart>? parts = null, string? name = null,
+        IReadOnlyList<float[]>? texCoords = null, float[]? tangents = null, ushort[]? boneIndices = null, float[]? boneWeights = null,
+        IReadOnlyList<MeshMaterial>? materials = null, IReadOnlyList<MeshBone>? skeleton = null)
     {
         if (positions.Length == 0 || positions.Length % 3 != 0) throw new InvalidDataException("Aucun sommet, ou nombre de coordonnées incohérent.");
         if (indices.Length == 0 || indices.Length % 3 != 0) throw new InvalidDataException("Aucun triangle, ou nombre d'indices incohérent.");
@@ -41,17 +64,75 @@ public sealed class MeshData
             if ((uint)ix >= (uint)vc) throw new InvalidDataException($"Indice de sommet hors limites ({ix}, il y a {vc} sommets).");
         if (normals != null) foreach (var n in normals) if (!float.IsFinite(n)) throw new InvalidDataException("Normale non finie dans le modèle.");
 
+        texCoords ??= Array.Empty<float[]>();
+        materials ??= Array.Empty<MeshMaterial>();
+        skeleton ??= Array.Empty<MeshBone>();
+        ValidateAttributes(vc, texCoords, tangents, boneIndices, boneWeights, materials, skeleton);
+
         Positions = positions; Indices = indices; Normals = normals; Name = name ?? "";
+        TexCoords = texCoords; Tangents = tangents; BoneIndices = boneIndices; BoneWeights = boneWeights; Materials = materials; Skeleton = skeleton;
         Min = min; Max = max;
         if (parts == null || parts.Count == 0) parts = new[] { new MeshPart(Name.Length > 0 ? Name : "Maillage", 0, indices.Length) };
         int expected = 0;
         foreach (var p in parts)
         {
             if (p.StartIndex != expected || p.IndexCount <= 0 || p.IndexCount % 3 != 0) throw new InvalidDataException("Parties du maillage non contiguës.");
+            if (p.MaterialIndex is { } material && (material < 0 || material >= materials.Count))
+                throw new InvalidDataException($"Matériau {material} de la partie « {p.Name} » inexistant ({materials.Count} matériau(x)).");
             expected += p.IndexCount;
         }
         if (expected != indices.Length) throw new InvalidDataException("Les parties ne couvrent pas tous les triangles.");
         Parts = parts;
+    }
+
+    private static void ValidateAttributes(int vertexCount, IReadOnlyList<float[]> texCoords, float[]? tangents, ushort[]? boneIndices, float[]? boneWeights,
+        IReadOnlyList<MeshMaterial> materials, IReadOnlyList<MeshBone> skeleton)
+    {
+        if (texCoords.Count > MeshLimits.MaxTexCoordSets) throw new NotSupportedException($"Trop de jeux de coordonnées de texture ({texCoords.Count}, maximum {MeshLimits.MaxTexCoordSets}).");
+        for (int set = 0; set < texCoords.Count; set++)
+        {
+            var uv = texCoords[set] ?? throw new InvalidDataException($"Jeu de coordonnées de texture {set} absent.");
+            if (uv.Length != vertexCount * 2L) throw new InvalidDataException($"Jeu de coordonnées de texture {set} : {uv.Length} nombres pour {vertexCount} sommets (2 par sommet attendus).");
+            foreach (var v in uv) if (!float.IsFinite(v)) throw new InvalidDataException($"Coordonnée de texture non finie dans le jeu {set}.");
+        }
+        if (tangents != null)
+        {
+            if (tangents.Length != vertexCount * 4L) throw new InvalidDataException($"{tangents.Length} nombres de tangentes pour {vertexCount} sommets (4 par sommet attendus).");
+            foreach (var v in tangents) if (!float.IsFinite(v)) throw new InvalidDataException("Tangente non finie dans le modèle.");
+        }
+        if ((boneIndices == null) != (boneWeights == null)) throw new InvalidDataException("Indices d'os et poids d'os vont ensemble : l'un des deux manque.");
+        if (skeleton.Count > MeshLimits.MaxBones) throw new NotSupportedException($"Trop d'os ({skeleton.Count:N0}, maximum {MeshLimits.MaxBones:N0}).");
+        if (materials.Count > MeshLimits.MaxMaterials) throw new NotSupportedException($"Trop de matériaux ({materials.Count:N0}, maximum {MeshLimits.MaxMaterials:N0}).");
+        if (boneIndices != null && boneWeights != null)
+        {
+            if (boneIndices.Length != vertexCount * 4L || boneWeights.Length != vertexCount * 4L)
+                throw new InvalidDataException($"Influences d'os : {boneIndices.Length} indices et {boneWeights.Length} poids pour {vertexCount} sommets (4 de chaque par sommet attendus).");
+            foreach (var w in boneWeights) if (!float.IsFinite(w) || w < 0) throw new InvalidDataException("Poids d'os négatif ou non fini.");
+            if (skeleton.Count > 0)
+                foreach (var b in boneIndices) if (b >= skeleton.Count) throw new InvalidDataException($"Indice d'os hors limites ({b}, il y a {skeleton.Count} os).");
+        }
+        foreach (var material in materials)
+        {
+            if (material == null) throw new InvalidDataException("Matériau absent.");
+            if (!float.IsFinite(material.Alpha) || material.Alpha < 0 || material.Alpha > 1) throw new InvalidDataException($"Opacité du matériau « {material.Name} » hors de 0 à 1.");
+        }
+
+        // squelette : parents valides et sans cycle (parcours en O(n) : chaque os est visité une seule fois)
+        var state = new byte[skeleton.Count];                     // 0 = pas vu, 1 = chaîne en cours, 2 = vérifié
+        for (int i = 0; i < skeleton.Count; i++)
+        {
+            var bone = skeleton[i] ?? throw new InvalidDataException($"Os {i} absent.");
+            if (bone.InverseBind is not { Length: 16 }) throw new InvalidDataException($"Os « {bone.Name} » : la matrice de repos inverse doit avoir 16 nombres.");
+            foreach (var v in bone.InverseBind) if (!float.IsFinite(v)) throw new InvalidDataException($"Os « {bone.Name} » : matrice de repos inverse non finie.");
+            if (bone.Parent < -1 || bone.Parent >= skeleton.Count || bone.Parent == i) throw new InvalidDataException($"Os « {bone.Name} » : parent {bone.Parent} invalide.");
+        }
+        for (int i = 0; i < skeleton.Count; i++)
+        {
+            int cursor = i;
+            while (cursor != -1 && state[cursor] == 0) { state[cursor] = 1; cursor = skeleton[cursor].Parent; }
+            if (cursor != -1 && state[cursor] == 1) throw new InvalidDataException("Le squelette contient un cycle de parents.");
+            for (int walk = i; walk != -1 && state[walk] == 1; walk = skeleton[walk].Parent) state[walk] = 2;
+        }
     }
 
     public string Name { get; }
@@ -59,9 +140,22 @@ public sealed class MeshData
     public float[]? Normals { get; }
     public int[] Indices { get; }
     public IReadOnlyList<MeshPart> Parts { get; }
+    /// <summary>Jeux de coordonnées de texture (2 nombres par sommet chacun) ; vide s'il n'y en a pas.</summary>
+    public IReadOnlyList<float[]> TexCoords { get; }
+    /// <summary>Tangentes (xyz et signe, 4 nombres par sommet) ou null.</summary>
+    public float[]? Tangents { get; }
+    /// <summary>Indices des 4 os qui influencent chaque sommet (u16) ou null ; va avec <see cref="BoneWeights"/>.</summary>
+    public ushort[]? BoneIndices { get; }
+    /// <summary>Poids des 4 influences de chaque sommet, conservés tels que lus (non renormalisés) ou null.</summary>
+    public float[]? BoneWeights { get; }
+    public IReadOnlyList<MeshMaterial> Materials { get; }
+    public IReadOnlyList<MeshBone> Skeleton { get; }
     public int VertexCount => Positions.Length / 3;
     public int TriangleCount => Indices.Length / 3;
     public bool HasNormals => Normals != null;
+    public bool HasTexCoords => TexCoords.Count > 0;
+    public bool HasTangents => Tangents != null;
+    public bool HasSkinning => BoneIndices != null;
     /// <summary>Coin minimal et maximal de la boîte englobante (x, y, z).</summary>
     public float[] Min { get; }
     public float[] Max { get; }
@@ -69,7 +163,11 @@ public sealed class MeshData
     public float[] Center => new[] { (Min[0] + Max[0]) / 2, (Min[1] + Max[1]) / 2, (Min[2] + Max[2]) / 2 };
     /// <summary>Rayon de la sphère englobante centrée sur la boîte (moitié de la diagonale).</summary>
     public float Radius { get { var s = Size; return 0.5f * MathF.Sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]); } }
-    public long ByteCount => (long)Positions.Length * 4 + (Normals?.Length ?? 0) * 4L + (long)Indices.Length * 4;
+    /// <summary>Taille approximative en mémoire (budget du cache d'aperçus) : géométrie, attributs facultatifs, matériaux et os.</summary>
+    public long ByteCount => (long)Positions.Length * 4 + (Normals?.Length ?? 0) * 4L + (long)Indices.Length * 4
+        + TexCoords.Sum(uv => (long)uv.Length * 4) + (Tangents?.Length ?? 0) * 4L
+        + (BoneIndices?.Length ?? 0) * 2L + (BoneWeights?.Length ?? 0) * 4L
+        + Materials.Sum(m => 32L + m.Name.Length * 2L) + Skeleton.Sum(b => 80L + b.Name.Length * 2L);
 
     /// <summary>Surface totale des triangles.</summary>
     public double SurfaceArea()
@@ -104,7 +202,28 @@ public sealed class MeshData
     }
 
     /// <summary>Retourne ce maillage avec des normales lisses (moyenne des normales de faces pondérée par la surface) s'il n'en avait pas.</summary>
-    public MeshData WithNormals() => Normals != null ? this : new MeshData(Positions, Indices, ComputeSmoothNormals(Positions, Indices), Parts, Name);
+    public MeshData WithNormals() => Normals != null ? this
+        : new MeshData(Positions, Indices, ComputeSmoothNormals(Positions, Indices), Parts, Name, TexCoords, Tangents, BoneIndices, BoneWeights, Materials, Skeleton);
+
+    /// <summary>
+    /// Recopie des attributs par sommet pour un maillage reconstruit : le sommet i du nouveau maillage reprend les attributs du sommet
+    /// <paramref name="source"/>[i] de celui-ci. C'est l'unique endroit où ExtractPart et Unrolled copient les attributs facultatifs : ajouter
+    /// un attribut par sommet se fait ici, et nulle part ailleurs. Matériaux et squelette ne dépendent pas des sommets : ils sont repris tels quels.
+    /// </summary>
+    private (IReadOnlyList<float[]> TexCoords, float[]? Tangents, ushort[]? BoneIndices, float[]? BoneWeights) Gather(int[] source)
+    {
+        static T[] Pick<T>(T[] values, int[] source, int stride)
+        {
+            var result = new T[source.Length * stride];          // au plus 24 M indices × 4 : tient dans un int
+            for (int i = 0; i < source.Length; i++)
+                values.AsSpan(source[i] * stride, stride).CopyTo(result.AsSpan(i * stride, stride));
+            return result;
+        }
+        return (TexCoords.Count == 0 ? TexCoords : TexCoords.Select(uv => Pick(uv, source, 2)).ToArray(),
+            Tangents == null ? null : Pick(Tangents, source, 4),
+            BoneIndices == null ? null : Pick(BoneIndices, source, 4),
+            BoneWeights == null ? null : Pick(BoneWeights, source, 4));
+    }
 
     public static float[] ComputeSmoothNormals(float[] positions, int[] indices)
     {
@@ -135,18 +254,22 @@ public sealed class MeshData
     {
         if (part.StartIndex < 0 || part.IndexCount <= 0 || part.StartIndex + part.IndexCount > Indices.Length) throw new ArgumentOutOfRangeException(nameof(part));
         var remap = new Dictionary<int, int>(); var pos = new List<float>(); var nor = Normals != null ? new List<float>() : null; var idx = new int[part.IndexCount];
+        var source = new List<int>();                  // ancien indice de chaque nouveau sommet, dans l'ordre de création
         for (int k = 0; k < part.IndexCount; k++)
         {
             int old = Indices[part.StartIndex + k];
             if (!remap.TryGetValue(old, out int nw))
             {
-                nw = pos.Count / 3; remap[old] = nw;
+                nw = pos.Count / 3; remap[old] = nw; source.Add(old);
                 pos.Add(Positions[old * 3]); pos.Add(Positions[old * 3 + 1]); pos.Add(Positions[old * 3 + 2]);
                 if (nor != null) { nor.Add(Normals![old * 3]); nor.Add(Normals[old * 3 + 1]); nor.Add(Normals[old * 3 + 2]); }
             }
             idx[k] = nw;
         }
-        return new MeshData(pos.ToArray(), idx, nor?.ToArray(), new[] { new MeshPart(part.Name, 0, idx.Length, part.Rgb) }, part.Name);
+        var extras = Gather(source.ToArray());
+        // « with » reprend tous les champs de la partie (couleur, matériau, et ceux qu'on ajoutera) ; seul le début change.
+        return new MeshData(pos.ToArray(), idx, nor?.ToArray(), new[] { part with { StartIndex = 0 } }, part.Name,
+            extras.TexCoords, extras.Tangents, extras.BoneIndices, extras.BoneWeights, Materials, Skeleton);
     }
 
     /// <summary>Ombrage « facettes » : un jeu de sommets par triangle, avec la normale de chaque face. Les parties sont conservées.</summary>
@@ -169,6 +292,7 @@ public sealed class MeshData
                 idx[t + k] = t + k;
             }
         }
-        return new MeshData(pos, idx, nor, Parts, Name);
+        var extras = Gather(Indices);                  // le sommet k du maillage déroulé est le sommet Indices[k] de l'original
+        return new MeshData(pos, idx, nor, Parts, Name, extras.TexCoords, extras.Tangents, extras.BoneIndices, extras.BoneWeights, Materials, Skeleton);
     }
 }
