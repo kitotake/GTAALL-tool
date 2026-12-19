@@ -25,20 +25,33 @@ public static class ZlibInflater
     public static InflateStatus Inflate(byte[] buf, int start, int end, int maxOut,
         out byte[] output, out int outLength, out int consumed)
     {
-        output = Array.Empty<byte>(); outLength = 0; consumed = 0;
+        var buffer = new byte[1 << 16];
+        var status = InflateInto(buf, start, end, maxOut, ref buffer, out outLength, out consumed);
+        output = status == InflateStatus.Ok ? buffer : Array.Empty<byte>();
+        return status;
+    }
+
+    /// <summary>
+    /// Comme ci-dessus, mais décompresse dans un tampon de l'appelant, réutilisable d'un flux à l'autre (remplacé par un plus grand si besoin).
+    /// Seuls les <paramref name="outLength"/> premiers octets ont un sens, et seulement si le résultat est <see cref="InflateStatus.Ok"/>.
+    /// </summary>
+    public static InflateStatus InflateInto(byte[] buf, int start, int end, int maxOut,
+        ref byte[] buffer, out int outLength, out int consumed)
+    {
+        outLength = 0; consumed = 0;
         if (end - start < 6) return InflateStatus.NeedMoreInput;
         int cmf = buf[start], flg = buf[start + 1];
         if ((cmf & 0x0F) != 8 || ((cmf << 8) | flg) % 31 != 0 || (flg & 0x20) != 0) return InflateStatus.Invalid;
         try
         {
-            var st = new State(buf, start + 2, end, maxOut);
+            var st = new State(buf, start + 2, end, maxOut, buffer);
             st.Run();
             st.Settle();
             int p = st.Pos;
             if (p + 4 > end) return InflateStatus.NeedMoreInput;
             uint expected = (uint)(buf[p] << 24 | buf[p + 1] << 16 | buf[p + 2] << 8 | buf[p + 3]);
             if (Adler32(st.Out, st.OutLen) != expected) return InflateStatus.Invalid;
-            output = st.Out; outLength = st.OutLen; consumed = p + 4 - start;
+            buffer = st.Out; outLength = st.OutLen; consumed = p + 4 - start;
             return InflateStatus.Ok;
         }
         catch (InflateException ex) { return ex.Truncated ? InflateStatus.NeedMoreInput : InflateStatus.Invalid; }
@@ -142,9 +155,10 @@ public static class ZlibInflater
     {
         private readonly byte[] _s; private readonly int _end; private readonly int _max;
         public int Pos; private ulong _bitBuf; private int _bitCnt;
-        public byte[] Out = new byte[1 << 16]; public int OutLen;
+        public byte[] Out; public int OutLen;
 
-        public State(byte[] s, int pos, int end, int max) { _s = s; Pos = pos; _end = end; _max = max; }
+        // Les références arrière ne lisent que ce que ce flux a déjà écrit (dist <= OutLen) : un tampon non vierge est sans effet.
+        public State(byte[] s, int pos, int end, int max, byte[] output) { _s = s; Pos = pos; _end = end; _max = max; Out = output; }
 
         /// <summary>Remplit le tampon de bits d'octets entiers tant qu'il y a de la place et des données (lecture anticipée : voir <see cref="Settle"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -298,7 +312,17 @@ public static class ZlibInflater
                     Reserve(len);
                     int from = OutLen - dist;
                     if (dist >= len) Buffer.BlockCopy(Out, from, Out, OutLen, len);   // pas de chevauchement
-                    else for (int k = 0; k < len; k++) Out[OutLen + k] = Out[from + k];   // chevauchement : répétition octet par octet
+                    else if (dist == 1) Out.AsSpan(OutLen, len).Fill(Out[from]);          // répétition d'un seul octet
+                    else
+                    {
+                        // chevauchement : motif de période dist. Le bloc copié double à chaque tour, toujours par multiples de la période.
+                        for (int done = 0; done < len;)
+                        {
+                            int n = Math.Min(len - done, dist + done);
+                            Buffer.BlockCopy(Out, from, Out, OutLen + done, n);
+                            done += n;
+                        }
+                    }
                     OutLen += len;
                 }
             }

@@ -15,15 +15,19 @@ public static class BmpCodec
 public static RasterImage Decode(ReadOnlySpan<byte> d)
     {
         if (!HasSignature(d) || d.Length < 26) throw new InvalidDataException("Signature BMP absente.");
-        int dataOff = (int)U32(d, 10), hdrSize = (int)U32(d, 14);
+        long dataOff = U32(d, 10);   // au-delà du fichier : aucune ligne n'est lue
+        uint declaredHdr = U32(d, 14);
+        if (declaredHdr != 12 && (declaredHdr < 40 || declaredHdr > d.Length - 14)) throw new InvalidDataException("En-tête BMP non pris en charge.");
+        int hdrSize = (int)declaredHdr;
         int w, h, bits, comp = 0, colors = 0; bool core = hdrSize == 12;
         if (core) { w = U16(d, 18); h = U16(d, 20); bits = U16(d, 24); }
         else
         {
-            if (hdrSize < 40 || 14 + hdrSize > d.Length) throw new InvalidDataException("En-tête BMP non pris en charge.");
             w = I32(d, 18); h = I32(d, 22); bits = U16(d, 28); comp = (int)U32(d, 30); colors = (int)U32(d, 46);
         }
-        bool topDown = h < 0; h = Math.Abs(h);
+        bool topDown = h < 0;
+        if (h == int.MinValue) throw new InvalidDataException("Hauteur BMP invalide.");
+        h = Math.Abs(h);
         if (comp is not (0 or 3)) throw new NotSupportedException("BMP compressé (RLE) non pris en charge.");
         if (bits is not (1 or 4 or 8 or 16 or 24 or 32)) throw new InvalidDataException($"BMP {bits} bits non pris en charge.");
         int total = ImageLimits.CheckRgbaSize(w, h);
@@ -49,8 +53,9 @@ public static RasterImage Decode(ReadOnlySpan<byte> d)
         bool anyAlpha = false;
         for (int y = 0; y < h; y++)
         {
-            int srcRow = dataOff + (topDown ? y : h - 1 - y) * stride;
-            if (srcRow + (w * bits + 7) / 8 > d.Length) break;   // tronqué : le reste reste transparent
+            long rowStart = dataOff + (long)(topDown ? y : h - 1 - y) * stride;
+            if (rowStart + (w * bits + 7) / 8 > d.Length) continue;   // ligne absente (fichier tronqué) : elle reste transparente
+            int srcRow = (int)rowStart;
             for (int x = 0; x < w; x++)
             {
                 int o = (y * w + x) * 4;
@@ -159,6 +164,8 @@ public static class TgaCodec
             pal = d.Slice(pos, size).ToArray(); pos += size;
         }
         if (mapped && cmType != 1) throw new InvalidDataException("TGA indexé sans palette.");
+        if (mapped && cmBits is not (15 or 16 or 24 or 32)) throw new InvalidDataException($"Palette TGA de {cmBits} bits non prise en charge.");
+        if (mapped || gray ? depth is not (8 or 16) : depth == 8) throw new InvalidDataException($"TGA {depth} bits incompatible avec le type d'image {type}.");
         int bpp = (depth + 7) / 8;
         var rgba = new byte[total];
         bool topFirst = (desc & 0x20) != 0, rightFirst = (desc & 0x10) != 0;

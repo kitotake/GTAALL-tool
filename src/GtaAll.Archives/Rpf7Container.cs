@@ -6,42 +6,62 @@ using GtaAll.Core.Resources;
 
 namespace GtaAll.Archives;
 
-public sealed class Rpf7Container : IResourceContainer
+public sealed class Rpf7Container : IResourceContainer, IFileRangeSource
 {
     private const int MaxNameLength = 1024;
     private const int MaxSegmentLength = 255;
     private const int MaxPathLength = 4096;
     private const int MaxDepth = 64;
+    /// <summary>Caractères cumulés de tous les chemins : borne la mémoire face aux index piégés (dossiers profonds, noms partagés).</summary>
+    private const long MaxTotalPathChars = 64L << 20;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     private readonly string _path;
+    // L'archive occupe [_start, _start + _length) du fichier : tout le fichier, ou une archive imbriquée lue en place (P7-6).
+    // Les décalages de l'index sont relatifs à _start.
+    private readonly long _start, _length;
     private readonly Dictionary<string, List<ResourceItem>> _children = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Rpf7File> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Rpf7Unusable> _unusable = new(StringComparer.OrdinalIgnoreCase);
     private int _anomalies;
+    private long _pathChars;
 
-    public Rpf7Container(string path, CancellationToken ct = default)
+    public Rpf7Container(string path, CancellationToken ct = default) : this(path, 0, -1, null, ct) { }
+
+    /// <summary>
+    /// Archive RPF7 occupant <paramref name="length"/> octets de <paramref name="path"/> à partir de <paramref name="start"/>
+    /// (-1 : jusqu'à la fin du fichier). Rien n'est lu en dehors de cette plage.
+    /// </summary>
+    public Rpf7Container(string path, long start, long length, string? displayName, CancellationToken ct = default)
     {
         _path = Path.GetFullPath(path);
         using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        long fileLength = stream.Length;
+        if (length == -1) length = fileLength - start;
+        if (start < 0 || length < 0 || start > fileLength - length)
+            throw new InvalidDataException("Archive RPF7 imbriquée hors du fichier (archive modifiée depuis son ouverture ?).");
+        _start = start;
+        _length = length;
+        stream.Position = _start;
         var headerBytes = new byte[Rpf7Header.Size];
         ReadExactly(stream, headerBytes, ct);
-        var header = Rpf7Header.Parse(headerBytes, stream.Length);
+        var header = Rpf7Header.Parse(headerBytes, _length);
         if (!header.CanReadIndex)
             throw new NotSupportedException($"L'index de cette archive RPF7 est protégé (tag 0x{header.Encryption:X8}); GTAALL ne le déchiffre pas.");
 
         int tableSize = checked((int)header.EntryCount * 16);
         var table = new byte[tableSize];
         var names = new byte[checked((int)header.NamesSize)];
-        stream.Position = Rpf7Header.Size;
+        stream.Position = _start + Rpf7Header.Size;
         ReadExactly(stream, table, ct);
         ReadExactly(stream, names, ct);
 
         var records = ReadRecords(table, names, ct);
         BuildTree(records, stream, header.IndexEnd, ct);
 
-        Id = $"rpf7:{_path}|{stream.Length}|{File.GetLastWriteTimeUtc(_path).Ticks}";
-        DisplayName = Path.GetFileName(_path);
+        string window = _start == 0 && _length == fileLength ? "" : $"@{_start}+{_length}";
+        Id = $"rpf7:{_path}{window}|{fileLength}|{File.GetLastWriteTimeUtc(_path).Ticks}";
+        DisplayName = displayName ?? Path.GetFileName(_path);
         SourceDirectory = Path.GetDirectoryName(_path);
         int protectedFiles = _files.Values.Count(file => file.IsEncrypted);
         string notice = protectedFiles == 0
@@ -85,10 +105,21 @@ public sealed class Rpf7Container : IResourceContainer
         if (file.IsEncrypted)
             throw new NotSupportedException("Cette entrée RPF7 est chiffrée; GTAALL ne la déchiffre pas.");
 
-        var range = new RangeStream(_path, file.Offset, file.StoredSize);
+        var range = new RangeStream(_path, _start + file.Offset, file.StoredSize);
         if (file.Compression == Rpf7Compression.Deflate)
             return new LimitedReadStream(new DeflateStream(range, CompressionMode.Decompress), file.Size);
         return range;
+    }
+
+    public bool TryGetFileRange(ResourceItem item, out string path, out long offset, out long length)
+    {
+        path = _path;
+        offset = length = 0;
+        if (item.IsFolder || !_files.TryGetValue(item.Path, out var file) || !ReferenceEquals(item.Tag, file)
+            || file.IsEncrypted || file.Compression != Rpf7Compression.Stored) return false;
+        offset = _start + file.Offset;
+        length = file.StoredSize;
+        return true;
     }
 
     public void Dispose() { }
@@ -96,6 +127,8 @@ public sealed class Rpf7Container : IResourceContainer
     private static Rpf7Record[] ReadRecords(byte[] table, byte[] names, CancellationToken ct)
     {
         var records = new Rpf7Record[table.Length / 16];
+        // Plusieurs entrées peuvent viser le même nom : il n'est décodé (et alloué) qu'une fois par décalage.
+        var decoded = new Dictionary<uint, (string Name, string? Problem)>();
         for (int i = 0; i < records.Length; i++)
         {
             if ((i & 0xFFF) == 0) ct.ThrowIfCancellationRequested();
@@ -106,10 +139,13 @@ public sealed class Rpf7Container : IResourceContainer
             uint d = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(offset + 12, 4));
             bool isDirectory = b == 0x7FFFFF00;
             uint nameOffset = isDirectory ? a : a & 0xFFFF;
-            string name = string.Empty;
-            string? nameProblem = null;
-            try { name = ReadName(names, nameOffset); }
-            catch (InvalidDataException ex) { nameProblem = ex.Message; }
+            if (!decoded.TryGetValue(nameOffset, out var entry))
+            {
+                try { entry = (ReadName(names, nameOffset), null); }
+                catch (InvalidDataException ex) { entry = (string.Empty, ex.Message); }
+                decoded.Add(nameOffset, entry);
+            }
+            var (name, nameProblem) = entry;
             records[i] = new Rpf7Record(name, c, d, ((ulong)b << 32) | a, isDirectory, !isDirectory && (b & 0x80000000) != 0, nameProblem);
         }
         if (!records[0].IsDirectory) throw new InvalidDataException("La racine de l'index RPF7 n'est pas un dossier.");
@@ -202,7 +238,7 @@ public sealed class Rpf7Container : IResourceContainer
         if (visited.Any(value => !value)) throw new InvalidDataException("L'index RPF7 contient des entrées inaccessibles.");
     }
 
-    private static Rpf7File CreateFile(Rpf7Record record, FileStream stream, long indexEnd)
+    private Rpf7File CreateFile(Rpf7Record record, FileStream stream, long indexEnd)
     {
         long packedSize = (long)((record.Packed >> 16) & 0xFFFFFFUL);
         long sector = (long)((record.Packed >> 40) & (record.IsResource ? 0x7FFFFFUL : 0xFFFFFFUL));
@@ -213,21 +249,21 @@ public sealed class Rpf7Container : IResourceContainer
             long storedSize = packedSize;
             if (packedSize == 0xFFFFFF)
             {
-                ValidateRange(offset, 16, stream.Length, indexEnd);
+                ValidateRange(offset, 16, _length, indexEnd);
                 var resourceHeader = new byte[16];
-                stream.Position = offset;
+                stream.Position = _start + offset;
                 stream.ReadExactly(resourceHeader);
                 storedSize = (long)resourceHeader[7] | ((long)resourceHeader[14] << 8)
                     | ((long)resourceHeader[5] << 16) | ((long)resourceHeader[2] << 24);
             }
-            ValidateRange(offset, storedSize, stream.Length, indexEnd);
+            ValidateRange(offset, storedSize, _length, indexEnd);
             return new Rpf7File(offset, storedSize, storedSize, Rpf7Compression.Resource, false);
         }
 
         if (record.D > 1) throw new InvalidDataException($"Drapeau de protection RPF7 inconnu (0x{record.D:X8})");
         long size = record.C;
         long stored = packedSize == 0 ? size : packedSize;
-        ValidateRange(offset, stored, stream.Length, indexEnd);
+        ValidateRange(offset, stored, _length, indexEnd);
         return new Rpf7File(offset, stored, size, packedSize == 0 ? Rpf7Compression.Stored : Rpf7Compression.Deflate, record.D == 1);
     }
 
@@ -310,6 +346,9 @@ public sealed class Rpf7Container : IResourceContainer
     {
         if (!_children.TryGetValue(parent, out var children))
             throw new InvalidDataException("Dossier parent RPF7 absent.");
+        _pathChars += item.Path.Length;
+        if (_pathChars > MaxTotalPathChars)
+            throw new InvalidDataException($"Index RPF7 refusé : les chemins cumulés dépassent {MaxTotalPathChars >> 20} millions de caractères.");
         children.Add(item);
     }
 

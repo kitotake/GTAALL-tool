@@ -54,6 +54,7 @@ public static class TtpfImages
         {
             long v0 = ch[i].VirtualOffset, v1 = ch[i + 1].VirtualOffset;
             if (v1 <= virt || v0 >= end) continue;
+            if (v1 < v0) { missing += len; break; }   // table incohérente (adresses décroissantes) : ne rien inventer
             long s = Math.Max(virt, v0), e = Math.Min(end, v1);
             int flags = ch[i].Flags;
             if (flags is not (0x00 or 0x20) && !BcPackCodecs.CanDecode(flags)) { missing += e - s; continue; }
@@ -66,9 +67,8 @@ public static class TtpfImages
                 cache?.Put(i, data);
             }
             if (data == null) { missing += e - s; continue; }
-            long from = s - v0, n = Math.Min(e - s, data.Length - from);
-            if (n < 0) n = 0;
-            Array.Copy(data, from, res, s - virt, n);
+            long from = s - v0, n = Math.Max(0, Math.Min(e - s, data.Length - from));
+            if (n > 0) Array.Copy(data, from, res, s - virt, n);   // bloc plus court que prévu : le reste est compté manquant
             missing += (e - s) - n;
         }
         return res;
@@ -83,8 +83,19 @@ public static class TtpfImages
         if (flags == 0x00) return raw;
         if (flags != 0x20) return BcPackCodecs.Decoder?.Decode(flags, raw, virtLen);
         using var z = new ZLibStream(new MemoryStream(raw), CompressionMode.Decompress);
-        var ms = new MemoryStream((int)virtLen);
-        try { z.CopyTo(ms); } catch (InvalidDataException) { return null; }
+        // virtLen vient de la table de blocs : il n'est pas préalloué tel quel (jusqu'à 1 Gio pour quelques octets) et le flux ne le dépasse pas.
+        var ms = new MemoryStream((int)Math.Min(virtLen, Math.Max(64 << 10, 4 * fileLen)));
+        var buffer = new byte[81920];
+        try
+        {
+            while (ms.Length < virtLen)
+            {
+                int read = z.Read(buffer, 0, (int)Math.Min(buffer.Length, virtLen - ms.Length));
+                if (read == 0) break;
+                ms.Write(buffer, 0, read);
+            }
+        }
+        catch (InvalidDataException) { return null; }
         return ms.ToArray();
     }
 
@@ -203,6 +214,7 @@ public static class TtpfImages
         var d = Plan(t, mip, slice, out var layout, out long a, out long b);
         if (!d.Ok) { problem = d.Message; return null; }
         if (t.Virt + b > st.VirtualSizeField + (1L << 32) * 8) { problem = "adresse hors de l'espace virtuel"; return null; }
+        if (b - a > ImageLimits.MaxRgbaBytes) { problem = $"texture trop volumineuse ({(b - a) >> 20} Mio pour une seule mip)"; return null; }
         var data = ReadVirtual(fs, st, t.Virt + a, b - a, out long missing, cache);
         if (missing > 0) { problem = $"{missing:N0} octets en blocs BCPack non décodés (codec non géré, flux tronqué ou invalide, emplacement de fenêtre inconnu ou référence d'index avant le bloc 0)"; return null; }
         return layout!.Untile(data, a, mip, slice);
