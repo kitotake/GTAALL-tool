@@ -167,7 +167,7 @@ static class MeshAttributesTests
             + " ; les ajouter à MeshAttributesTests (maillage de référence, Vertex, ByteCount) et à MeshData.Gather"));
         var missingOnReference = AttributeProperties.Where(n => !IsPresent(typeof(MeshData).GetProperty(n)!.GetValue(rich))).ToList();
         Check(missingOnReference.Count == 0, "MeshData : le maillage de référence renseigne chaque attribut facultatif" + (missingOnReference.Count == 0 ? "" : " — vides : " + string.Join(", ", missingOnReference)));
-        var copies = new (string Method, MeshData Mesh)[] { ("WithNormals", rich.WithNormals()), ("Unrolled", rich.Unrolled()), ("ExtractPart(A)", rich.ExtractPart(rich.Parts[0])), ("ExtractPart(B)", rich.ExtractPart(rich.Parts[1])) };
+        var copies = new (string Method, MeshData Mesh)[] { ("WithNormals", rich.WithNormals()), ("Unrolled", rich.Unrolled()), ("ExtractPart(A)", rich.ExtractPart(rich.Parts[0])), ("ExtractPart(B)", rich.ExtractPart(rich.Parts[1])), ("ZUpToYUp", rich.ZUpToYUp()) };
         var lost = (from copy in copies from name in AttributeProperties where !IsPresent(typeof(MeshData).GetProperty(name)!.GetValue(copy.Mesh)) select $"{copy.Method} perd {name}").ToList();
         Check(lost.Count == 0, "MeshData : aucune méthode de copie ne perd un attribut facultatif" + (lost.Count == 0 ? "" : " — " + string.Join(" ; ", lost)));
         var wrongLength = (from copy in copies

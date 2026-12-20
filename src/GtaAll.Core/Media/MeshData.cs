@@ -206,6 +206,41 @@ public sealed class MeshData
         : new MeshData(Positions, Indices, ComputeSmoothNormals(Positions, Indices), Parts, Name, TexCoords, Tangents, BoneIndices, BoneWeights, Materials, Skeleton);
 
     /// <summary>
+    /// Ce maillage tourné de « Z vers le haut » (STL, PLY, drawables GTA VI) à « Y vers le haut » (glTF l'impose) : rotation de −90° autour de X,
+    /// (x, y, z) → (x, z, −y). Positions, normales et tangentes (xyz ; le signe w est conservé) sont tournées. Pour une peau, chaque matrice de repos
+    /// inverse devient IBM·R⁻¹ : les coordonnées locales aux os, donc le résultat du skinning, restent celles du fichier. Une rotation propre garde
+    /// l'orientation des triangles et le volume signé. Tout le reste (parties, UV, matériaux, indices et poids d'os) est repris tel quel.
+    /// </summary>
+    public MeshData ZUpToYUp()
+    {
+        static float Neg(float v) => v == 0 ? 0f : -v;        // jamais de −0 : les octets écrits ne changent pas pour une coordonnée nulle
+        static float[] Rotate(float[] values, int stride)
+        {
+            var result = new float[values.Length];
+            for (int i = 0; i < values.Length; i += stride)
+            {
+                result[i] = values[i]; result[i + 1] = values[i + 2]; result[i + 2] = Neg(values[i + 1]);
+                if (stride == 4) result[i + 3] = values[i + 3];
+            }
+            return result;
+        }
+        IReadOnlyList<MeshBone> bones = Skeleton.Count == 0 ? Skeleton : Skeleton.Select(bone => bone with { InverseBind = InverseBindToYUp(bone.InverseBind) }).ToArray();
+        return new MeshData(Rotate(Positions, 3), Indices, Normals == null ? null : Rotate(Normals, 3), Parts, Name, TexCoords,
+            Tangents == null ? null : Rotate(Tangents, 4), BoneIndices, BoneWeights, Materials, bones);
+    }
+
+    /// <summary>IBM·R⁻¹ pour R : (x, y, z) → (x, z, −y), colonne par colonne : colonnes 0 et 3 inchangées, colonne 1 ← colonne 2, colonne 2 ← −colonne 1.</summary>
+    private static float[] InverseBindToYUp(float[] m)
+    {
+        var r = new float[16];
+        for (int k = 0; k < 4; k++)
+        {
+            r[k] = m[k]; r[4 + k] = m[8 + k]; r[8 + k] = m[4 + k] == 0 ? 0f : -m[4 + k]; r[12 + k] = m[12 + k];
+        }
+        return r;
+    }
+
+    /// <summary>
     /// Recopie des attributs par sommet pour un maillage reconstruit : le sommet i du nouveau maillage reprend les attributs du sommet
     /// <paramref name="source"/>[i] de celui-ci. C'est l'unique endroit où ExtractPart et Unrolled copient les attributs facultatifs : ajouter
     /// un attribut par sommet se fait ici, et nulle part ailleurs. Matériaux et squelette ne dépendent pas des sommets : ils sont repris tels quels.

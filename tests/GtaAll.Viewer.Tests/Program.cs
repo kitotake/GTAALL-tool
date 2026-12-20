@@ -19,6 +19,7 @@ Console.WriteLine("== MeshData (attributs facultatifs et copies) =="); MeshAttri
 Console.WriteLine("== Modèles : éléments non lus signalés =="); ModelUnreadTests.Run();
 Console.WriteLine("== Inflateur (différentiel) =="); ZlibDifferentialTests.Run();
 Console.WriteLine("== RBF et PSO =="); StructuredBinaryTests.Run();
+Console.WriteLine("== Modèles : axe vertical à l'export GLB =="); ModelAxisTests.Run();
 Console.WriteLine("== Modèles : UV, tangentes et matériaux glTF =="); ModelGltfAttributesTests.Run();
 Console.WriteLine("== Modèles : coordonnées de texture OBJ =="); ModelObjUvTests.Run();
 Console.WriteLine("== Modèles 3D =="); ModelTests.Run();

@@ -36,6 +36,17 @@ public static class ModelFormats
         }
     }
 
+    /// <summary>
+    /// Comme <see cref="Write(MeshData, string, Stream)"/>, pour un maillage dont on connaît l'axe vertical probable (<paramref name="zUp"/>, voir
+    /// <see cref="Read"/>). glTF impose « Y vers le haut » : un modèle « Z vers le haut » est donc tourné à l'écriture GLB (fiche M-5), sans quoi il
+    /// s'afficherait couché dans tous les lecteurs glTF. OBJ, STL et PLY n'imposent aucun axe : leurs coordonnées restent celles du maillage.
+    /// </summary>
+    public static void Write(MeshData mesh, string formatId, Stream destination, bool zUp)
+    {
+        if (zUp && formatId == "glb") mesh = mesh.ZUpToYUp();
+        Write(mesh, formatId, destination);
+    }
+
     /// <summary>Lit un modèle (pour les tests et les outils) : maillage, nom du format et axe vertical probable.</summary>
     public static (MeshData Mesh, string Format, bool ZUp) Read(byte[] data, string extension, Func<string, byte[]?>? readSibling = null)
     {
@@ -113,7 +124,7 @@ public sealed class ModelHandler : IResourceHandler
             res = ModelFormats.Parse(data, r.Item.Extension, r.ReadSibling);
         }
         r.Ct.ThrowIfCancellationRequested();
-        ModelFormats.Write(res.Mesh, r.Format.Id, r.Destination);
+        ModelFormats.Write(res.Mesh, r.Format.Id, r.Destination, res.ZUp);
     }
 }
 
