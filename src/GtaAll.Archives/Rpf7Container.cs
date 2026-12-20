@@ -24,6 +24,7 @@ public sealed class Rpf7Container : IResourceContainer, IFileRangeSource
     private readonly Dictionary<string, Rpf7File> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Rpf7Unusable> _unusable = new(StringComparer.OrdinalIgnoreCase);
     private int _anomalies;
+    private int _renamedOnExport;
     private long _pathChars;
 
     public Rpf7Container(string path, CancellationToken ct = default) : this(path, 0, -1, null, ct) { }
@@ -67,6 +68,8 @@ public sealed class Rpf7Container : IResourceContainer, IFileRangeSource
         string notice = protectedFiles == 0
             ? "Archive RPF7 ouverte en lecture seule. Les ressources RAGE sont exportées dans leur forme native."
             : $"{protectedFiles:N0} entrée(s) chiffrée(s) ne peuvent pas être lues; aucun déchiffrement n'est tenté.";
+        if (_renamedOnExport > 0)
+            notice += $" {_renamedOnExport:N0} entrée(s) au nom interdit sous Windows : lisibles, exportées sous un nom assaini (le nom d'origine reste affiché).";
         Notice = _anomalies == 0
             ? notice
             : notice + $" {_anomalies:N0} entrée(s) anormale(s) de l'index marquée(s) indisponible(s); les autres restent lisibles.";
@@ -180,9 +183,13 @@ public sealed class Rpf7Container : IResourceContainer, IFileRangeSource
                 var record = records[index];
 
                 string? problem = record.NameProblem;
-                if (problem == null && SegmentProblem(record.Name) is { } nameProblem)
+                if (problem == null && StructuralProblem(record.Name) is { } nameProblem)
                     problem = $"{nameProblem} ({Printable(record.Name)})";
                 string name = problem == null ? record.Name : SafeSegment(record.Name, index);
+                // Un nom valide dans l'archive mais interdit sous Windows (point ou espace final, caractère réservé, périphérique) reste lisible :
+                // l'explorateur montre le nom d'origine, l'export le assainit (FileNames, déjà appliqué par BatchExporter et le cache) (fiche P7-5).
+                string? exportName = problem == null && FileNames.SanitizeSegment(record.Name) is var sanitized && sanitized != record.Name ? sanitized : null;
+                if (exportName != null) _renamedOnExport++;
                 string path = Join(parentPath, name);
                 if (problem == null && path.Length > MaxPathLength) problem = "Chemin RPF7 trop long";
                 if (!paths.Add(path))
@@ -200,7 +207,7 @@ public sealed class Rpf7Container : IResourceContainer, IFileRangeSource
                 if (record.IsDirectory)
                 {
                     if (problem != null) _anomalies++;
-                    AddChild(parentPath, new ResourceItem(name, path, true) { Detail = problem });
+                    AddChild(parentPath, new ResourceItem(name, path, true) { Detail = problem ?? RenamedDetail(exportName) });
                     _children.Add(path, new List<ResourceItem>());
                     pending.Push((index, path, depth + 1));
                     continue;
@@ -226,7 +233,7 @@ public sealed class Rpf7Container : IResourceContainer, IFileRangeSource
                 {
                     Size = file.Size,
                     PackedSize = file.StoredSize,
-                    Detail = $"{file.Compression} · offset 0x{file.Offset:X}",
+                    Detail = $"{file.Compression} · offset 0x{file.Offset:X}" + (exportName == null ? "" : " · " + RenamedDetail(exportName)),
                     Unavailable = file.IsEncrypted ? "Entrée protégée; aucun déchiffrement n'est tenté." : null,
                     Tag = file
                 };
@@ -279,6 +286,21 @@ public sealed class Rpf7Container : IResourceContainer, IFileRangeSource
         catch (DecoderFallbackException ex) { throw new InvalidDataException("Nom RPF7 UTF-8 invalide.", ex); }
     }
 
+    /// <summary>
+    /// Ce qui rend un nom inutilisable dans l'archive elle-même : vide, séparateur de chemin, « . » ou « .. », trop long, caractère de contrôle.
+    /// Le reste de <see cref="SegmentProblem"/> (point ou espace final, caractères et noms réservés de Windows) n'empêche pas de lire l'entrée.
+    /// </summary>
+    private static string? StructuralProblem(string segment)
+    {
+        if (segment.Length == 0) return "Nom RPF7 vide";
+        if (segment.Contains('/') || segment.Contains('\\')) return "Nom RPF7 contenant un séparateur de chemin";
+        if (segment is "." or ".." || segment.Length > MaxSegmentLength || segment.Any(c => c < 32)) return "Nom RPF7 invalide (« . », « .. », trop long ou caractère de contrôle)";
+        return null;
+    }
+
+    private static string RenamedDetail(string? exportName) => exportName == null ? "" : $"nom interdit sous Windows, exporté sous « {exportName} »";
+
+    /// <summary>Tout ce qui est interdit dans un nom de fichier Windows : sert à fabriquer un nom de remplacement lisible pour une entrée inutilisable.</summary>
     private static string? SegmentProblem(string segment)
     {
         if (segment.Length == 0) return "Nom RPF7 vide";

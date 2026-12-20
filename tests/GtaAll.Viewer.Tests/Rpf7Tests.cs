@@ -248,16 +248,46 @@ static class Rpf7Tests
                 "RPF7 : noms de remplacement lisibles, entrée saine lisible");
         }
 
+        // P7-5 : un nom valide dans l'archive mais interdit sous Windows reste lisible ; l'export l'assainit
         string winPath = Build(Path.Combine(dir, "win.rpf"), new[]
         {
             new Spec("aux.txt", raw, rl), new Spec("trail. ", raw, rl), new Spec("fine.bin", raw, rl),
+            new Spec("q?x.bin", raw, rl), new Spec("nul.tar.gz", raw, rl), new Spec("a:b.bin", raw, rl),
         });
         using (var c = new Rpf7Container(winPath))
         {
             var items = c.GetChildren("");
-            Check(items.Count == 3 && items[0].Unavailable?.Contains("périphérique") == true && items[1].Unavailable?.Contains("Windows") == true && items[2].Unavailable == null,
-                "RPF7 : nom réservé Windows ou finissant par un point/espace -> entrée indisponible, archive ouverte (P7-5 : export assaini à venir)");
-            Check(items[0].Name == "_aux.txt" && items[1].Name == "trail", "RPF7 : noms affichés assainis (le nom d'origine reste dans la raison)");
+            Check(items.Count == 6 && items.All(i => i.Unavailable == null), "RPF7 : nom réservé Windows, point ou espace final, caractère interdit -> entrée lisible (P7-5)");
+            Check(items[0].Name == "aux.txt" && items[1].Name == "trail. " && items[3].Name == "q?x.bin" && items[4].Name == "nul.tar.gz" && items[5].Name == "a:b.bin",
+                "RPF7 : le nom d'origine reste affiché dans l'explorateur");
+            Check(items[0].Detail!.Contains("exporté sous « _aux.txt »") && items[1].Detail!.Contains("exporté sous « trail »") && items[3].Detail!.Contains("exporté sous « q_x.bin »")
+                && items[4].Detail!.Contains("exporté sous « _nul.tar.gz »") && items[5].Detail!.Contains("exporté sous « a_b.bin »") && !items[2].Detail!.Contains("exporté"),
+                "RPF7 : le détail annonce le nom d'export assaini, et rien pour un nom sain");
+            Check(c.Notice!.Contains("5 entrée(s) au nom interdit sous Windows") && !c.Notice.Contains("anormale"), "RPF7 : l'avis compte les entrées renommées à l'export, sans les prendre pour des anomalies");
+            Check(items.All(i => Same(ReadAll(c, i), raw)), "RPF7 : ces entrées se lisent comme les autres");
+        }
+        {
+            using var c = new Rpf7Container(winPath);
+            var registry = new ResourceRegistry(); GtaAll.BuiltIn.BuiltInModules.RegisterAll(registry);
+            string outDir = TempDir("rpf7_export");
+            var result = new BatchExporter(registry).Run(c, c.GetChildren(""), new BatchExportOptions(outDir, new Dictionary<ResourceCategory, string>()), null, default);
+            var written = Directory.GetFiles(outDir).Select(f => Path.GetFileName(f)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+            var expectedNames = new[] { "_aux.txt", "_nul.tar.gz", "a_b.bin", "fine.bin", "q_x.bin", "trail" };
+            Check(result.Failed == 0 && result.Succeeded == 6 && written.SequenceEqual(expectedNames), "RPF7 : export en lot sous des noms Windows valides (" + string.Join(", ", written) + ")");
+            Check(Directory.GetFiles(outDir).All(f => Same(File.ReadAllBytes(f), raw)), "RPF7 : les fichiers exportés ont le contenu exact des entrées");
+            Check(Directory.GetDirectories(outDir).Length == 0 && Directory.GetFiles(Path.GetDirectoryName(outDir)!, "*aux*").Length == 0, "RPF7 : rien n'est écrit en dehors du dossier de sortie");
+        }
+        // ce qui reste inutilisable : un caractère de contrôle ou un nom vide dans l'archive elle-même
+        string ctlPath = Build(Path.Combine(dir, "control.rpf"), new[]
+        {
+            new Spec("ctl\u0001.bin", raw, rl), new Spec("fine.bin", raw, rl), new Spec("..", raw, rl),
+        });
+        using (var c = new Rpf7Container(ctlPath))
+        {
+            var items = c.GetChildren("");
+            Check(items.Count == 3 && items[0].Unavailable != null && items[0].Unavailable!.Contains("caractère de contrôle") && items[1].Unavailable == null && items[2].Unavailable != null,
+                "RPF7 : un caractère de contrôle ou « .. » dans un nom rend toujours l'entrée indisponible (P7-5 ne change que les noms Windows)");
+            Check(!c.Notice!.Contains("nom interdit sous Windows") && Same(ReadAll(c, items[1]), raw), "RPF7 : ces deux cas ne comptent pas comme noms Windows ; l'entrée saine reste lisible");
         }
 
         // ---------------- erreurs de structure : l'archive entière reste refusée ----------------

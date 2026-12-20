@@ -344,6 +344,9 @@ static class ResourceTests
         Check(FileNames.SafeCombine(rootX, "../../x/y.txt").StartsWith(rootX) && FileNames.SafeCombine(rootX, "/etc/passwd").StartsWith(rootX) && FileNames.SafeCombine(rootX, "").StartsWith(rootX), "SafeCombine : toujours à l'intérieur de la racine");
         var existing = Path.Combine(rootX, "f.txt"); File.WriteAllText(existing, "x");
         Check(FileNames.Unique(existing).EndsWith("f (2).txt"), "Unique : numérotation");
+        Check(FileNames.SanitizeSegment("aux.tar.gz") == "_aux.tar.gz" && FileNames.SanitizeSegment("NUL.foo.bar") == "_NUL.foo.bar" && FileNames.SanitizeSegment("COM\u00B9.txt") == "_COM\u00B9.txt"
+            && FileNames.SanitizeSegment("con .txt") == "_con .txt" && FileNames.SanitizeSegment("auxiliary.txt") == "auxiliary.txt" && FileNames.SanitizeSegment(".nul") == ".nul" && FileNames.SanitizeSegment("a.aux") == "a.aux",
+            "FileNames : un nom réservé suivi de plusieurs extensions est assaini (P7-5) ; les noms voisins ne le sont pas");
 
         // ---------------- cache LRU ----------------
         var c = new ResourceCache(100);
