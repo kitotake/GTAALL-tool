@@ -92,7 +92,23 @@ public sealed record ExportFormat(string Id, string Label, string Extension)
 
 /// <param name="ReadSibling">Lecture d'un fichier voisin par référence relative (null si absent) ; lève <see cref="InvalidDataException"/> si la référence est dangereuse. Null quand le contexte n'en offre pas.</param>
 public sealed record PreviewRequest(ResourceItem Item, Stream Content, CancellationToken Ct, Func<string, byte[]?>? ReadSibling = null);
-public sealed record ExportRequest(ResourceItem Item, Stream Content, ExportFormat Format, Stream Destination, CancellationToken Ct, Func<string, byte[]?>? ReadSibling = null);
+/// <summary>
+/// Fichiers voisins qu'un export peut écrire à côté du fichier principal : le .mtl d'un OBJ, par exemple. L'hôte en choisit le nom, qui suit celui
+/// du fichier principal sans espace (une référence comme mtllib sépare ses noms par des espaces), sans jamais remplacer un fichier qui n'est pas le
+/// sien ni un fichier réservé par le lot en cours. Ces fichiers n'existent qu'à la réussite de l'export entier : un échec ne laisse rien derrière lui.
+/// </summary>
+public interface IExportCompanions
+{
+    /// <summary>
+    /// Crée le fichier voisin portant le nom du fichier principal avec <paramref name="extension"/> (« .mtl »). Retourne le flux à remplir, que
+    /// l'appelant ferme avant de rendre la main ; <paramref name="fileName"/> est le nom définitif, sans dossier : celui que le fichier principal doit citer.
+    /// </summary>
+    Stream Create(string extension, out string fileName);
+}
+
+/// <param name="Companions">Fichiers voisins que l'export peut écrire (null quand l'hôte n'en offre pas : le format se contente alors d'un seul fichier).</param>
+public sealed record ExportRequest(ResourceItem Item, Stream Content, ExportFormat Format, Stream Destination, CancellationToken Ct, Func<string, byte[]?>? ReadSibling = null,
+                                   IExportCompanions? Companions = null);
 
 /// <summary>Sait afficher (aperçu) et convertir (export) un ou plusieurs types de ressources.</summary>
 public interface IResourceHandler

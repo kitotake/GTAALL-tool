@@ -139,10 +139,13 @@ internal static class ObjFormat
         }
     }
 
-    public static void Write(MeshData m, Stream dst)
+    /// <param name="materials">Plan des matériaux : quand il est donné avec <paramref name="materialLibrary"/>, l'OBJ cite le .mtl (mtllib) et chaque partie son matériau (usemtl). Sans eux, aucune référence n'est écrite.</param>
+    /// <param name="materialLibrary">Nom du fichier .mtl voisin, sans dossier ni espace.</param>
+    public static void Write(MeshData m, Stream dst, ObjMaterials? materials = null, string? materialLibrary = null)
     {
         using var w = new StreamWriter(dst, new UTF8Encoding(false), 1 << 16, leaveOpen: true) { NewLine = "\n" };
         w.WriteLine("# exporté par GTAALL-tool");
+        if (materials != null && materialLibrary != null) w.WriteLine("mtllib " + materialLibrary);
         for (int i = 0; i < m.Positions.Length; i += 3) w.WriteLine($"v {Fmt.F(m.Positions[i])} {Fmt.F(m.Positions[i + 1])} {Fmt.F(m.Positions[i + 2])}");
         if (m.Normals != null)
             for (int i = 0; i < m.Normals.Length; i += 3) w.WriteLine($"vn {Fmt.F(m.Normals[i])} {Fmt.F(m.Normals[i + 1])} {Fmt.F(m.Normals[i + 2])}");
@@ -154,9 +157,11 @@ internal static class ObjFormat
             for (int i = 0; i < uv.Length; i += 2) w.WriteLine($"vt {Fmt.F(uv[i])} {Fmt.F((float)(1.0 - uv[i + 1]))}");
             if (m.TexCoords.Count > 1) w.WriteLine($"# {m.TexCoords.Count - 1} autre(s) jeu(x) de coordonnées de texture non écrit(s) : OBJ n'en gère qu'un");
         }
-        foreach (var part in m.Parts)
+        for (int partIndex = 0; partIndex < m.Parts.Count; partIndex++)
         {
+            var part = m.Parts[partIndex];
             w.WriteLine("g " + new string(part.Name.Select(c => char.IsWhiteSpace(c) || char.IsControl(c) ? '_' : c).ToArray()));
+            if (materialLibrary != null && materials?.PartMaterials[partIndex] is { } material) w.WriteLine("usemtl " + material);
             for (int k = part.StartIndex; k < part.StartIndex + part.IndexCount; k += 3)
             {
                 int a = m.Indices[k] + 1, b = m.Indices[k + 1] + 1, c = m.Indices[k + 2] + 1;
