@@ -141,7 +141,7 @@ public sealed class Rpf9ContainerProvider : IContainerProvider
 
         if (Rpf7Header.HasMagic(head)) return new Rpf7Container(path, ctx.Ct);
         if (!Rpf9Header.HasMagic(head))
-            throw new InvalidDataException("Version RPF non prise en charge : seules les archives RPF7 et RPF9 sont reconnues.");
+            throw new InvalidDataException(RpfSignature.UnknownMessage(head));
 
         var fi = new FileInfo(path);
         var idx = IndexCache.TryLoad(ctx.CacheDirectory, path);

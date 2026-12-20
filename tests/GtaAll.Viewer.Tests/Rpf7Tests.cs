@@ -290,6 +290,36 @@ static class Rpf7Tests
             Check(!c.Notice!.Contains("nom interdit sous Windows") && Same(ReadAll(c, items[1]), raw), "RPF7 : ces deux cas ne comptent pas comme noms Windows ; l'entrée saine reste lisible");
         }
 
+        // P7-8 : signature inconnue -> un message qui dit ce qui a été lu et ce qui est reconnu
+        {
+            string sigDir = TempDir("rpf_signature");
+            File.WriteAllBytes(Path.Combine(sigDir, "other.rpf"), new byte[] { 0x38, 0x46, 0x50, 0x52, 1, 2, 3, 4 });           // « 8FPR »
+            File.WriteAllBytes(Path.Combine(sigDir, "reversed7.rpf"), new byte[] { 0x52, 0x50, 0x46, 0x37, 0, 0, 0, 0 });      // « RPF7 » dans l'ordre des octets
+            File.WriteAllBytes(Path.Combine(sigDir, "reversed9.rpf"), new byte[] { 0x52, 0x50, 0x46, 0x39, 0, 0, 0, 0 });
+            File.WriteAllBytes(Path.Combine(sigDir, "zeros.rpf"), new byte[16]);
+            File.WriteAllBytes(Path.Combine(sigDir, "tiny.rpf"), new byte[] { 1, 2 });
+            using var folder = new FolderContainer(sigDir);
+            var provider = new Rpf9ContainerProvider();
+            string Refusal(string name)
+            {
+                try { provider.Open(folder, folder.GetChildren("").Single(i => i.Name == name), new ContainerOpenContext(sigDir)).Dispose(); return ""; }
+                catch (InvalidDataException ex) { return ex.Message; }
+            }
+            string other = Refusal("other.rpf");
+            Check(other.Contains("Signature RPF inconnue : 38 46 50 52 (« 8FPR »)") && other.Contains("RPF7 (37 46 50 52 (« 7FPR »))") && other.Contains("RPF9 (39 46 50 52 (« 9FPR »))") && !other.Contains("à l'envers"),
+                "P7-8 : signature inconnue -> le message donne les octets lus (hexadécimal et ASCII) et les deux signatures reconnues");
+            string reversed = Refusal("reversed7.rpf");
+            Check(reversed.Contains("52 50 46 37 (« RPF7 »)") && reversed.Contains("à l'envers") && Refusal("reversed9.rpf").Contains("à l'envers"),
+                "P7-8 : « RPF7 » ou « RPF9 » dans l'ordre des octets -> le message évoque une archive d'une autre plate-forme");
+            string zeros = Refusal("zeros.rpf");
+            Check(zeros.Contains("Signature RPF inconnue : 00 00 00 00.") && !zeros.Contains("00 00 00 00 ("), "P7-8 : octets non imprimables -> hexadécimal seul, sans ASCII trompeur");
+            Check(Refusal("tiny.rpf").Contains("tronquée"), "P7-8 : fichier de moins de 4 octets -> toujours « tronquée ou illisible »");
+            var inspected = new Rpf9Module().Classify(Path.Combine(sigDir, "other.rpf"), ".rpf");
+            Check(inspected.Type == GtaAll.Core.Sources.SourceType.RpfOther && inspected.Status.Contains("38 46 50 52"), "P7-8 : la classification d'un fichier de signature inconnue cite aussi les octets lus");
+            Check(RpfSignature.Describe(new byte[] { 0x37, 0x46, 0x50, 0x52, 9, 9 }) == "37 46 50 52 (« 7FPR »)" && RpfSignature.Describe(ReadOnlySpan<byte>.Empty) == "aucun octet",
+                "P7-8 : seuls les quatre premiers octets sont décrits ; une entrée vide est dite telle");
+        }
+
         // ---------------- erreurs de structure : l'archive entière reste refusée ----------------
         var three = new[] { new Spec("a.bin", raw, rl), new Spec("b.bin", raw, rl), new Spec("c.bin", raw, rl) };
         string cyclePath = Build(Path.Combine(dir, "cycle.rpf"), new[] { new Spec("loop", Array.Empty<byte>(), 0) { RawRecord = (0x7FFFFF00UL << 32, 0u, 1u) } });
