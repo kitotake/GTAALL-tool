@@ -8,8 +8,9 @@ namespace GtaAll.Models;
 /// <summary>
 /// glTF 2.0 (.glb, et .gltf à tampon intégré en base64) : géométrie seulement (positions, normales, indices ; triangles, bandes et éventails),
 /// hiérarchie de nœuds avec transformations, jeux de coordonnées de texture (jusqu'à 8, convention glTF : origine en haut à gauche) et matériaux
-/// (couleur de base, opacité, double face). Ni images de texture, ni animations, ni peaux : leur présence est seulement signalée
-/// (ParseResult.Unread), détectée par les clés du fichier sans les décoder.
+/// (couleur de base, opacité, double face) et une peau : un seul squelette, quatre influences d'os par sommet (JOINTS_0, WEIGHTS_0), matrices de
+/// repos inverses obligatoires ; sinon le modèle est lu sans peau et la raison est donnée dans la note. Ni images de texture, ni animations : leur
+/// présence est seulement signalée (ParseResult.Unread), détectée par les clés du fichier sans les décoder.
 /// Refus explicites : compression Draco/meshopt, tampons dans des fichiers externes, accesseurs « sparse ».
 /// </summary>
 internal static class GltfFormat
@@ -17,7 +18,7 @@ internal static class GltfFormat
     private const int MaxParts = 512, MaxInstances = 10_000, MaxDepth = 128;
     private const long MaxBufferBytes = 1L << 30;
 
-    private sealed class Prim { public string Name = ""; public float[] Pos = Array.Empty<float>(); public float[]? Nor; public int[] Idx = Array.Empty<int>(); public uint? Rgb; public Dictionary<int, float[]> Uv = new(); public int Material = -1; }
+    private sealed class Prim { public string Name = ""; public float[] Pos = Array.Empty<float>(); public float[]? Nor; public int[] Idx = Array.Empty<int>(); public uint? Rgb; public Dictionary<int, float[]> Uv = new(); public int Material = -1; public ushort[]? Joints; public float[]? Weights; public string? SkinProblem; }
 
     public static bool IsGlb(ReadOnlySpan<byte> d) => d.Length >= 12 && d[0] == 'g' && d[1] == 'l' && d[2] == 'T' && d[3] == 'F';
 
@@ -158,6 +159,27 @@ internal static class GltfFormat
             return attributeCache[accessor] = (floats, components, floats.All(float.IsFinite));
         }
 
+        // Influences d'os (JOINTS_0 + WEIGHTS_0), lues une fois par couple d'accesseurs : les primitives qui les partagent partagent les tableaux.
+        // Un défaut n'est jamais une exception : il est rendu en texte, et la décision de lire ou non la peau se prend plus bas, pour tout le fichier.
+        var influenceCache = new Dictionary<(int Joints, int Weights), (ushort[]? Joints, float[]? Weights, string? Problem)>();
+        (ushort[]? Joints, float[]? Weights, string? Problem) Influences(int jointAccessor, int weightAccessor, int vertexCount)
+        {
+            if (influenceCache.TryGetValue((jointAccessor, weightAccessor), out var cached)) return cached;
+            (ushort[]?, float[]?, string?) Refuse(string why) => influenceCache[(jointAccessor, weightAccessor)] = (null, null, why);
+            if (jointAccessor < 0 || jointAccessor >= accs.Count || weightAccessor < 0 || weightAccessor >= accs.Count) return Refuse("accesseur d'influences inexistant");
+            int jointType = accs[jointAccessor].GetProperty("componentType").GetInt32(), weightType = accs[weightAccessor].GetProperty("componentType").GetInt32();
+            bool weightsNormalized = accs[weightAccessor].TryGetProperty("normalized", out var normalizedElement) && normalizedElement.ValueKind == JsonValueKind.True;
+            if (jointType is not (5121 or 5123)) return Refuse("JOINTS_0 doit être en entiers non signés sur 8 ou 16 bits");
+            if (!(weightType == 5126 || (weightType is 5121 or 5123 && weightsNormalized))) return Refuse("WEIGHTS_0 doit être en flottants ou en entiers normalisés");
+            var jointData = Attribute(jointAccessor); var weightData = Attribute(weightAccessor);
+            if (jointData.Components != 4 || weightData.Components != 4 || jointData.Data.Length != vertexCount * 4L || weightData.Data.Length != vertexCount * 4L)
+                return Refuse("JOINTS_0 et WEIGHTS_0 doivent être de type VEC4, un élément par sommet");
+            if (!weightData.AllFinite || weightData.Data.Any(weight => weight < 0)) return Refuse("poids d'os négatif ou non fini");
+            var joints = new ushort[jointData.Data.Length];
+            for (int i = 0; i < joints.Length; i++) joints[i] = (ushort)jointData.Data[i];
+            return influenceCache[(jointAccessor, weightAccessor)] = (joints, weightData.Data, null);
+        }
+
         List<Prim> GetPrims(int mi)
         {
             if (primCache.TryGetValue(mi, out var cached)) return cached;
@@ -186,6 +208,10 @@ internal static class GltfFormat
                     var uvData = Attribute(attribute.Value.GetInt32());
                     if (uvData.Components == 2 && uvData.Data.Length == vc * 2L && uvData.AllFinite) uvSets[set] = uvData.Data;
                 }
+                ushort[]? joints = null; float[]? weights = null; string? skinProblem = null;
+                bool hasJoints = attrs.TryGetProperty("JOINTS_0", out var jointElement), hasWeights = attrs.TryGetProperty("WEIGHTS_0", out var weightElement);
+                if (hasJoints && hasWeights) (joints, weights, skinProblem) = Influences(jointElement.GetInt32(), weightElement.GetInt32(), vc);
+                else if (hasJoints || hasWeights) skinProblem = "JOINTS_0 sans WEIGHTS_0, ou l'inverse";
                 int materialIndex = p.TryGetProperty("material", out var materialElement) && materialElement.ValueKind == JsonValueKind.Number
                     && materialElement.GetInt32() is var candidate && candidate >= 0 && candidate < materials.Count ? candidate : -1;
                 int[] raw;
@@ -201,24 +227,24 @@ internal static class GltfFormat
                     uint C(int i) { double v = Math.Clamp(bc[i].GetDouble(), 0, 1); v = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055; return (uint)Math.Round(Math.Clamp(v, 0, 1) * 255); }
                     rgb = (C(0) << 16) | (C(1) << 8) | C(2);
                 }
-                list.Add(new Prim { Name = prims.Count > 1 ? $"{baseName}.{pi}" : baseName, Pos = pos, Nor = nor, Idx = tri, Rgb = rgb, Uv = uvSets, Material = materialIndex });
+                list.Add(new Prim { Name = prims.Count > 1 ? $"{baseName}.{pi}" : baseName, Pos = pos, Nor = nor, Idx = tri, Rgb = rgb, Uv = uvSets, Material = materialIndex, Joints = joints, Weights = weights, SkinProblem = skinProblem });
             }
             return primCache[mi] = list;
         }
 
         // ---- nœuds : instances (maillage, matrice monde) ----
         var nodes = root.TryGetProperty("nodes", out var nj) ? nj.EnumerateArray().ToList() : new List<JsonElement>();
-        var instances = new List<(int Mesh, double[] M)>();
+        var instances = new List<(int Mesh, double[] M, int Skin)>();
         void Visit(int ni, double[] parent, int depth)
         {
             if (depth > MaxDepth) throw new InvalidDataException("glTF : hiérarchie de nœuds trop profonde (ou cyclique).");
             if (ni < 0 || ni >= nodes.Count) throw new InvalidDataException($"glTF : nœud {ni} inexistant.");
             var n = nodes[ni]; var m = Mul(parent, LocalMatrix(n));
-            if (n.TryGetProperty("mesh", out var me)) { if (instances.Count >= MaxInstances) throw new NotSupportedException("glTF : trop d'instances de maillage."); instances.Add((me.GetInt32(), m)); }
+            if (n.TryGetProperty("mesh", out var me)) { if (instances.Count >= MaxInstances) throw new NotSupportedException("glTF : trop d'instances de maillage."); instances.Add((me.GetInt32(), m, n.TryGetProperty("skin", out var skinElement) && skinElement.ValueKind == JsonValueKind.Number ? skinElement.GetInt32() : -1)); }
             if (n.TryGetProperty("children", out var ch)) foreach (var c in ch.EnumerateArray()) Visit(c.GetInt32(), m, depth + 1);
         }
         var ident = Identity();
-        if (nodes.Count == 0) for (int i = 0; i < meshes.Count; i++) instances.Add((i, ident));
+        if (nodes.Count == 0) for (int i = 0; i < meshes.Count; i++) instances.Add((i, ident, -1));
         else
         {
             var rootNodes = new List<int>();
@@ -238,6 +264,100 @@ internal static class GltfFormat
         }
         if (instances.Count == 0) throw new InvalidDataException("glTF : aucun nœud ne référence de maillage.");
 
+        // ---- peau : un seul squelette, lu seulement si tout le fichier le permet ----
+        // Sinon le modèle se lit comme avant (géométrie seule) et la raison va dans la note : jamais de peau à moitié juste.
+        var skinsJson = root.TryGetProperty("skins", out var skinsElement) && skinsElement.ValueKind == JsonValueKind.Array ? skinsElement.EnumerateArray().ToList() : new List<JsonElement>();
+        var parentOfNode = new int[nodes.Count]; Array.Fill(parentOfNode, -1);
+        for (int n = 0; n < nodes.Count; n++)
+            if (nodes[n].TryGetProperty("children", out var childList) && childList.ValueKind == JsonValueKind.Array)
+                foreach (var child in childList.EnumerateArray()) { int c = child.GetInt32(); if (c >= 0 && c < nodes.Count && c != n && parentOfNode[c] < 0) parentOfNode[c] = n; }
+
+        string? PlanSkin(out MeshBone[]? result, out int[]? jointNodesOut)
+        {
+            result = null; jointNodesOut = null;
+            var skinIds = instances.Select(instance => instance.Skin).Distinct().ToList();
+            if (skinIds.Contains(-1)) return "des maillages sans peau voisinent avec des maillages à peau";
+            if (skinIds.Count != 1) return $"{skinIds.Count} peaux distinctes (une seule est prise en charge)";
+            if (skinIds[0] >= skinsJson.Count) return $"la peau {skinIds[0]} n'existe pas";
+            var skin = skinsJson[skinIds[0]];
+            if (!skin.TryGetProperty("joints", out var jointList) || jointList.ValueKind != JsonValueKind.Array || jointList.GetArrayLength() == 0) return "peau sans os";
+            if (jointList.GetArrayLength() > MeshLimits.MaxBones) return $"trop d'os ({jointList.GetArrayLength():N0})";
+            var jointNodes = jointList.EnumerateArray().Select(e => e.GetInt32()).ToArray();
+            if (jointNodes.Any(node => node < 0 || node >= nodes.Count) || jointNodes.Distinct().Count() != jointNodes.Length) return "os qui ne désignent pas des nœuds distincts";
+            if (!skin.TryGetProperty("inverseBindMatrices", out var inverseBindElement)) return "matrices de repos inverses absentes";
+            var inverseBind = ReadAccessor(inverseBindElement.GetInt32(), jointNodes.Length, out int inverseBindComponents);
+            if (inverseBindComponents != 16 || inverseBind.Length != jointNodes.Length * 16L || inverseBind.Any(v => !double.IsFinite(v) || Math.Abs(v) > float.MaxValue))
+                return "matrices de repos inverses invalides (une MAT4 finie par os)";
+            foreach (var instance in instances)
+                foreach (var prim in GetPrims(instance.Mesh))
+                {
+                    if (prim.SkinProblem != null) return prim.SkinProblem;
+                    if (prim.Joints == null || prim.Weights == null) return "une primitive sans JOINTS_0 ni WEIGHTS_0";
+                    for (int k = 0; k < prim.Joints.Length; k++)
+                        if (prim.Joints[k] >= jointNodes.Length && prim.Weights[k] > 0) return "un poids sur un os absent de la liste de la peau";
+                }
+            var boneOfNode = new Dictionary<int, int>();
+            for (int i = 0; i < jointNodes.Length; i++) boneOfNode[jointNodes[i]] = i;
+            var list = new MeshBone[jointNodes.Length];
+            for (int i = 0; i < jointNodes.Length; i++)
+            {
+                int parent = -1, cursor = parentOfNode[jointNodes[i]];
+                for (int guard = 0; cursor >= 0 && guard <= MaxDepth; guard++)         // l'os parent est l'ancêtre le plus proche qui est lui-même un os (au plus MaxDepth nœuds plus haut)
+                {
+                    if (boneOfNode.TryGetValue(cursor, out int found)) { parent = found; break; }
+                    cursor = parentOfNode[cursor];
+                }
+                string name = nodes[jointNodes[i]].TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String && nameElement.GetString() is { Length: > 0 } text ? text : $"Os {i}";
+                list[i] = new MeshBone(name, parent, Array.ConvertAll(inverseBind[(i * 16)..(i * 16 + 16)], v => (float)v));
+            }
+            var state = new byte[list.Length];                                       // 0 : à voir, 1 : sur le chemin en cours, 2 : sans cycle ; chaque os n'est vu qu'une fois
+            for (int i = 0; i < list.Length; i++)
+            {
+                int c = i;
+                while (c >= 0 && state[c] == 0) { state[c] = 1; c = list[c].Parent; }
+                if (c >= 0 && state[c] == 1) return "hiérarchie d'os cyclique";
+                for (int d = i; d >= 0 && state[d] == 1; d = list[d].Parent) state[d] = 2;
+            }
+            result = list; jointNodesOut = jointNodes;
+            return null;
+        }
+
+        // matrice monde d'un nœud, mémorisée : chaque nœud n'est calculé qu'une fois, même pour des dizaines de milliers d'os en chaîne
+        var worldMemo = new double[]?[nodes.Count]; var worldDone = new bool[nodes.Count];
+        double[]? WorldOf(int node)
+        {
+            var chain = new List<int>();
+            int cursor = node;
+            while (cursor >= 0 && !worldDone[cursor] && chain.Count <= MaxDepth) { chain.Add(cursor); cursor = parentOfNode[cursor]; }
+            if (cursor >= 0 && !worldDone[cursor]) return null;                    // trop profond ou cyclique
+            var matrix = cursor >= 0 ? worldMemo[cursor] : Identity();
+            if (matrix == null) return null;
+            for (int i = chain.Count - 1; i >= 0; i--) { matrix = Mul(matrix, LocalMatrix(nodes[chain[i]])); worldMemo[chain[i]] = matrix; worldDone[chain[i]] = true; }
+            return matrix;
+        }
+
+        string? skinNote = null, poseNote = null; MeshBone[]? bones = null;
+        if (instances.Any(instance => instance.Skin >= 0))
+        {
+            skinNote = PlanSkin(out bones, out var skinJointNodes);
+            if (bones != null)
+            {
+                // pose du fichier (nœuds d'os) et pose de repos de la peau (matrices inverses) : si elles diffèrent, la géométrie est lue en pose de repos
+                bool differs = false;
+                for (int i = 0; i < bones.Length && !differs; i++)
+                {
+                    var world = WorldOf(skinJointNodes![i]);
+                    if (world == null) continue;
+                    var product = Mul(world, bones[i].InverseBind.Select(v => (double)v).ToArray());
+                    double scale = Math.Max(1, Math.Max(Math.Abs(world[12]), Math.Max(Math.Abs(world[13]), Math.Abs(world[14]))));
+                    var identityMatrix = Identity();
+                    for (int k = 0; k < 16; k++) if (Math.Abs(product[k] - identityMatrix[k]) > 1e-3 * scale) { differs = true; break; }
+                }
+                if (differs) poseNote = "La pose du fichier diffère de la pose de repos de sa peau : la géométrie est lue en pose de repos.";
+            }
+        }
+        bool skinned = bones != null;
+
         // ---- assemblage ----
         var pos2 = new List<float>(); var nor2 = new List<float>(); var idx2 = new List<int>(); var parts = new List<MeshPart>();
         bool allNormals = true; long triTotal = 0;
@@ -245,11 +365,14 @@ internal static class GltfFormat
         var usedUv = new SortedSet<int>(instances.SelectMany(instance => GetPrims(instance.Mesh)).SelectMany(prim => prim.Uv.Keys));
         var uvLists = usedUv.ToDictionary(set => set, _ => new List<float>());
         MeshMaterial[]? meshMaterials = materials.Count > 0 && materials.Count <= MeshLimits.MaxMaterials ? materials.Select(ToMeshMaterial).ToArray() : null;
-        foreach (var (mi, m) in instances)
+        var jointList2 = new List<ushort>(); var weightList2 = new List<float>();
+        foreach (var (mi, instanceMatrix, _) in instances)
         {
+            // spécification glTF : le nœud d'un maillage à peau n'a pas de transformation propre, seuls les os en ont
+            var m = skinned ? ident : instanceMatrix;
             // Sommets déjà ajoutés pour CETTE instance, par tableau de positions (comparé par référence) : une primitive qui réutilise les mêmes positions,
             // normales et UV (accesseurs partagés, cas des GLB à nombreuses parties sur un tampon commun) reprend ces sommets au lieu de les recopier.
-            var emitted = new Dictionary<float[], (float[]? Nor, float[]?[] Uv, int Base)>(ReferenceEqualityComparer.Instance);
+            var emitted = new Dictionary<float[], (float[]? Nor, float[]?[] Uv, ushort[]? Joints, float[]? Weights, int Base)>(ReferenceEqualityComparer.Instance);
             foreach (var pr in GetPrims(mi))
             {
                 triTotal += pr.Idx.Length / 3;
@@ -257,13 +380,13 @@ internal static class GltfFormat
                 var uvKey = usedUv.Select(set => pr.Uv.TryGetValue(set, out var uvValues) ? uvValues : null).ToArray();
                 if (pr.Nor == null) allNormals = false;
                 int baseV;
-                if (emitted.TryGetValue(pr.Pos, out var earlier) && ReferenceEquals(earlier.Nor, pr.Nor) && uvKey.Zip(earlier.Uv).All(pair => ReferenceEquals(pair.First, pair.Second)))
+                if (emitted.TryGetValue(pr.Pos, out var earlier) && ReferenceEquals(earlier.Nor, pr.Nor) && uvKey.Zip(earlier.Uv).All(pair => ReferenceEquals(pair.First, pair.Second)) && ReferenceEquals(earlier.Joints, pr.Joints) && ReferenceEquals(earlier.Weights, pr.Weights))
                     baseV = earlier.Base;
                 else
                 {
                     if ((pos2.Count + pr.Pos.Length) / 3 > MeshLimits.MaxVertices) throw new NotSupportedException("glTF : le modèle dépasse les limites de taille.");
                     baseV = pos2.Count / 3;
-                    emitted.TryAdd(pr.Pos, (pr.Nor, uvKey, baseV));
+                    emitted.TryAdd(pr.Pos, (pr.Nor, uvKey, pr.Joints, pr.Weights, baseV));
                     var nm = NormalMatrix(m);
                     for (int i = 0; i < pr.Pos.Length; i += 3)
                     {
@@ -279,6 +402,11 @@ internal static class GltfFormat
                     }
                     foreach (var set in usedUv)
                         uvLists[set].AddRange(pr.Uv.TryGetValue(set, out var uvValues) ? uvValues : new float[pr.Pos.Length / 3 * 2]);
+                    if (skinned)
+                    {
+                        foreach (var joint in pr.Joints!) jointList2.Add(joint < bones!.Length ? joint : (ushort)0);      // une place inutilisée (poids nul) peut citer n'importe quel indice
+                        weightList2.AddRange(pr.Weights!);
+                    }
                 }
                 double det = Det3(m);
                 int start = idx2.Count;
@@ -292,9 +420,14 @@ internal static class GltfFormat
         }
         if (idx2.Count == 0) throw new InvalidDataException("glTF : aucun triangle (seulement des points ou des lignes ?).");
         var mesh2 = new MeshData(pos2.ToArray(), idx2.ToArray(), allNormals ? nor2.ToArray() : null, parts.Count > MaxParts ? null : parts,
-            texCoords: usedUv.Select(set => uvLists[set].ToArray()).ToArray(), materials: meshMaterials);
-        string note = ignoredModes > 0 ? $"{ignoredModes} primitive(s) de points ou de lignes ignorée(s)." : "";
-        return new ParseResult(mesh2, glb ? "glTF binaire (GLB)" : "glTF (JSON)", ZUp: false, note.Length > 0 ? note : null, DetectUnread(root));
+            texCoords: usedUv.Select(set => uvLists[set].ToArray()).ToArray(), materials: meshMaterials,
+            boneIndices: skinned ? jointList2.ToArray() : null, boneWeights: skinned ? weightList2.ToArray() : null, skeleton: skinned ? bones : null);
+        var notes = new List<string>();
+        if (ignoredModes > 0) notes.Add($"{ignoredModes} primitive(s) de points ou de lignes ignorée(s).");
+        if (skinNote != null) notes.Add($"Peau non lue : {skinNote}.");
+        if (poseNote != null) notes.Add(poseNote);
+        string note = string.Join(" ", notes);
+        return new ParseResult(mesh2, glb ? "glTF binaire (GLB)" : "glTF (JSON)", ZUp: false, note.Length > 0 ? note : null, DetectUnread(root, skinned));
     }
 
     /// <summary>Matériau glTF -> MeshMaterial : nom, couleur de base (sRGB 0xRRGGBB), opacité (4e composante de baseColorFactor) et double face. Les textures ne sont pas lues.</summary>
@@ -314,12 +447,12 @@ internal static class GltfFormat
     }
 
     /// <summary>Éléments que le fichier contient et que ce lecteur ignore (fiche M-3) : repérés par la seule présence des clés glTF.</summary>
-    private static string? DetectUnread(JsonElement root)
+    private static string? DetectUnread(JsonElement root, bool skinRead)
     {
         static bool NonEmpty(JsonElement element, string key) =>
             element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0;
 
-        bool tangents = false, colors = false, joints = false, morph = false;
+        bool tangents = false, colors = false, joints = false, morph = false, extraInfluences = false;
         if (root.TryGetProperty("meshes", out var meshes) && meshes.ValueKind == JsonValueKind.Array)
             foreach (var mesh in meshes.EnumerateArray())
             {
@@ -332,7 +465,7 @@ internal static class GltfFormat
                             string name = attribute.Name;
                             if (name == "TANGENT") tangents = true;
                             else if (name.StartsWith("COLOR_", StringComparison.Ordinal)) colors = true;
-                            else if (name.StartsWith("JOINTS_", StringComparison.Ordinal) || name.StartsWith("WEIGHTS_", StringComparison.Ordinal)) joints = true;
+                            else if (name.StartsWith("JOINTS_", StringComparison.Ordinal) || name.StartsWith("WEIGHTS_", StringComparison.Ordinal)) { joints = true; if (name is not ("JOINTS_0" or "WEIGHTS_0")) extraInfluences = true; }
                         }
                     if (NonEmpty(primitive, "targets")) morph = true;
                 }
@@ -340,7 +473,8 @@ internal static class GltfFormat
         var found = new List<string>();
         if (NonEmpty(root, "textures") || NonEmpty(root, "images")) found.Add("textures");
         if (NonEmpty(root, "animations")) found.Add("animations");
-        if (NonEmpty(root, "skins") || joints) found.Add("peaux (squelette)");
+        if (skinRead) { if (extraInfluences) found.Add("influences d'os au-delà de 4 par sommet"); }
+        else if (NonEmpty(root, "skins") || joints) found.Add("peaux (squelette)");
         if (morph) found.Add("cibles de morphing");
         if (tangents) found.Add("tangentes");
         if (colors) found.Add("couleurs par sommet");
@@ -410,27 +544,45 @@ internal static class GltfFormat
 
     // ================= écriture GLB =================
 
+    /// <summary>Un attribut par sommet rangé dans le tampon : des flottants, ou (JOINTS_0) des entiers sur 16 bits.</summary>
+    private sealed record Section(string Attribute, string Type, float[]? Floats = null, ushort[]? Shorts = null)
+    {
+        public int ComponentType => Floats != null ? 5126 : 5123;
+        public long Bytes => Floats != null ? Floats.Length * 4L : Shorts!.Length * 2L;
+    }
+
     /// <summary>
-    /// Écrit le maillage en GLB : positions, normales, jeux de coordonnées de texture (TEXCOORD_n), tangentes, parties (une primitive chacune) et
-    /// matériaux (MeshMaterial : couleur, opacité, double face ; sinon une couleur par couleur de partie distincte). Pas encore écrits : images
-    /// de texture, peau (indices et poids d'os, squelette) et animations. Pour un maillage sans UV, tangente ni matériau, le fichier est inchangé.
+    /// Écrit le maillage en GLB : positions, normales, jeux de coordonnées de texture (TEXCOORD_n), tangentes, parties (une primitive chacune),
+    /// matériaux (MeshMaterial : couleur, opacité, double face ; sinon une couleur par couleur de partie distincte) et, quand le maillage a un
+    /// squelette avec ses indices et ses poids d'os, la peau : JOINTS_0 et WEIGHTS_0, un nœud par os (transformation déduite des matrices de repos
+    /// inverses), une armature racine commune et les matrices de repos inverses. Pas encore écrits : images de texture et animations.
+    /// Pour un maillage sans UV, tangente, matériau ni peau, le fichier est inchangé.
     /// </summary>
     public static void WriteGlb(MeshData m, Stream dst)
     {
         // glTF exige NORMAL quand TANGENT est présent (le validateur Khronos avertit sinon) : les normales lisses sont calculées au besoin.
         if (m.Tangents != null && m.Normals == null) m = m.WithNormals();
+        // Une peau suppose un squelette ET des influences : des influences sans os, ou des os sans influences, n'ont rien à lier.
+        (ushort[] Joints, float[] Weights)? influences = m.Skeleton.Count > 0 && m.BoneIndices != null && m.BoneWeights != null ? NormalizeInfluences(m.BoneIndices, m.BoneWeights) : null;
         // Attributs par sommet, dans l'ordre où ils sont rangés dans le tampon : l'accesseur i décrit la section i.
-        var sections = new List<(string Attribute, float[] Data, string Type)> { ("POSITION", m.Positions, "VEC3") };
-        if (m.Normals != null) sections.Add(("NORMAL", m.Normals, "VEC3"));
-        for (int set = 0; set < m.TexCoords.Count; set++) sections.Add(($"TEXCOORD_{set}", m.TexCoords[set], "VEC2"));
-        if (m.Tangents != null) sections.Add(("TANGENT", m.Tangents, "VEC4"));
+        var sections = new List<Section> { new("POSITION", "VEC3", m.Positions) };
+        if (m.Normals != null) sections.Add(new("NORMAL", "VEC3", m.Normals));
+        for (int set = 0; set < m.TexCoords.Count; set++) sections.Add(new($"TEXCOORD_{set}", "VEC2", m.TexCoords[set]));
+        if (m.Tangents != null) sections.Add(new("TANGENT", "VEC4", m.Tangents));
+        if (influences != null) { sections.Add(new("JOINTS_0", "VEC4", Shorts: influences.Value.Joints)); sections.Add(new("WEIGHTS_0", "VEC4", influences.Value.Weights)); }
 
-        long attributeBytes = sections.Sum(section => (long)section.Data.Length * 4), idxBytes = (long)m.Indices.Length * 4;
-        long total = attributeBytes + idxBytes;
+        long attributeBytes = sections.Sum(section => section.Bytes), idxBytes = (long)m.Indices.Length * 4;
+        long inverseBindBytes = influences != null ? m.Skeleton.Count * 64L : 0;
+        long total = attributeBytes + idxBytes + inverseBindBytes;
         if (total > int.MaxValue - 1024) throw new NotSupportedException("Modèle trop volumineux pour un fichier GLB (2 Go).");
         var bin = new byte[total]; int o = 0;
-        foreach (var section in sections) foreach (var v in section.Data) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
+        foreach (var section in sections)
+        {
+            if (section.Floats != null) foreach (var v in section.Floats) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
+            else foreach (var v in section.Shorts!) { BinaryPrimitives.WriteUInt16LittleEndian(bin.AsSpan(o), v); o += 2; }
+        }
         foreach (var v in m.Indices) { BinaryPrimitives.WriteInt32LittleEndian(bin.AsSpan(o), v); o += 4; }
+        if (influences != null) foreach (var bone in m.Skeleton) foreach (var v in bone.InverseBind) { BinaryPrimitives.WriteSingleLittleEndian(bin.AsSpan(o), v); o += 4; }
 
         using var jm = new MemoryStream();
         using (var w = new Utf8JsonWriter(jm))
@@ -438,8 +590,20 @@ internal static class GltfFormat
             w.WriteStartObject();
             w.WriteStartObject("asset"); w.WriteString("version", "2.0"); w.WriteString("generator", "GTAALL-tool"); w.WriteEndObject();
             w.WriteNumber("scene", 0);
-            w.WriteStartArray("scenes"); w.WriteStartObject(); w.WriteStartArray("nodes"); w.WriteNumberValue(0); w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
-            w.WriteStartArray("nodes"); w.WriteStartObject(); w.WriteNumber("mesh", 0); w.WriteEndObject(); w.WriteEndArray();
+            // nœud 0 : le maillage ; avec une peau, nœud 1 : l'armature (racine commune des os), puis un nœud par os (2 + indice de l'os)
+            w.WriteStartArray("scenes"); w.WriteStartObject(); w.WriteStartArray("nodes"); w.WriteNumberValue(0); if (influences != null) w.WriteNumberValue(1); w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
+            w.WriteStartArray("nodes");
+            w.WriteStartObject(); w.WriteNumber("mesh", 0); if (influences != null) w.WriteNumber("skin", 0); w.WriteEndObject();
+            if (influences != null) WriteBoneNodes(w, m.Skeleton);
+            w.WriteEndArray();
+            if (influences != null)
+            {
+                int inverseBindAccessor = sections.Count + m.Parts.Count;     // après les accesseurs de sections et ceux d'indices
+                w.WriteStartArray("skins"); w.WriteStartObject();
+                w.WriteNumber("inverseBindMatrices", inverseBindAccessor); w.WriteNumber("skeleton", 1);
+                w.WriteStartArray("joints"); for (int i = 0; i < m.Skeleton.Count; i++) w.WriteNumberValue(2 + i); w.WriteEndArray();
+                w.WriteEndObject(); w.WriteEndArray();
+            }
 
             // matériaux : ceux du maillage d'abord, puis une couleur par couleur de partie distincte pour les parties qui n'ont pas de matériau
             var colors = m.Parts.Where(p => p.MaterialIndex == null && p.Rgb.HasValue).Select(p => p.Rgb!.Value).Distinct().ToList();
@@ -475,7 +639,7 @@ internal static class GltfFormat
             w.WriteStartArray("accessors");
             for (int section = 0; section < sections.Count; section++)
             {
-                w.WriteStartObject(); w.WriteNumber("bufferView", section); w.WriteNumber("componentType", 5126); w.WriteNumber("count", m.VertexCount); w.WriteString("type", sections[section].Type);
+                w.WriteStartObject(); w.WriteNumber("bufferView", section); w.WriteNumber("componentType", sections[section].ComponentType); w.WriteNumber("count", m.VertexCount); w.WriteString("type", sections[section].Type);
                 if (section == 0) { w.WriteStartArray("min"); foreach (var v in m.Min) w.WriteNumberValue(v); w.WriteEndArray(); w.WriteStartArray("max"); foreach (var v in m.Max) w.WriteNumberValue(v); w.WriteEndArray(); }
                 w.WriteEndObject();
             }
@@ -484,17 +648,21 @@ internal static class GltfFormat
                 w.WriteStartObject(); w.WriteNumber("bufferView", sections.Count); w.WriteNumber("byteOffset", (long)p.StartIndex * 4);
                 w.WriteNumber("componentType", 5125); w.WriteNumber("count", p.IndexCount); w.WriteString("type", "SCALAR"); w.WriteEndObject();
             }
+            if (influences != null)
+            { w.WriteStartObject(); w.WriteNumber("bufferView", sections.Count + 1); w.WriteNumber("componentType", 5126); w.WriteNumber("count", m.Skeleton.Count); w.WriteString("type", "MAT4"); w.WriteEndObject(); }
             w.WriteEndArray();
 
             w.WriteStartArray("bufferViews");
             long offset = 0;
             foreach (var section in sections)
             {
-                long length = (long)section.Data.Length * 4;
+                long length = section.Bytes;
                 w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", offset); w.WriteNumber("byteLength", length); w.WriteNumber("target", 34962); w.WriteEndObject();
                 offset += length;
             }
             w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", attributeBytes); w.WriteNumber("byteLength", idxBytes); w.WriteNumber("target", 34963); w.WriteEndObject();
+            if (influences != null)
+            { w.WriteStartObject(); w.WriteNumber("buffer", 0); w.WriteNumber("byteOffset", attributeBytes + idxBytes); w.WriteNumber("byteLength", inverseBindBytes); w.WriteEndObject(); }
             w.WriteEndArray();
             w.WriteStartArray("buffers"); w.WriteStartObject(); w.WriteNumber("byteLength", total); w.WriteEndObject(); w.WriteEndArray();
             w.WriteEndObject();
@@ -508,6 +676,160 @@ internal static class GltfFormat
         for (int i = 0; i < jsonPad; i++) dst.WriteByte((byte)' ');
         BinaryPrimitives.WriteUInt32LittleEndian(chunk, (uint)binLen); BinaryPrimitives.WriteUInt32LittleEndian(chunk[4..], 0x004E4942); dst.Write(chunk); dst.Write(bin);
         for (int i = 0; i < binPad; i++) dst.WriteByte(0);
+    }
+
+    // ---- peau : influences valides et nœuds d'os ----
+
+    /// <summary>
+    /// Influences telles que glTF les exige : par sommet, des poids de somme 1, aucun os cité deux fois avec un poids non nul, et indice 0 pour une
+    /// place inutilisée (poids nul). Les doublons sont fusionnés (leurs poids s'additionnent : même résultat de skinning), les poids renormalisés,
+    /// et un sommet sans aucun poids est lié à 100 % au premier os (à la pose de repos, J0·IBM0 est l'identité : la géométrie ne bouge pas).
+    /// </summary>
+    internal static (ushort[] Joints, float[] Weights) NormalizeInfluences(ushort[] boneIndices, float[] boneWeights)
+    {
+        var joints = new ushort[boneIndices.Length]; var weights = new float[boneWeights.Length];
+        Span<ushort> j = stackalloc ushort[4]; Span<double> wt = stackalloc double[4];
+        for (int v = 0; v < boneIndices.Length; v += 4)
+        {
+            int used = 0; double sum = 0;
+            for (int k = 0; k < 4; k++)
+            {
+                double weight = boneWeights[v + k];
+                if (weight <= 0) continue;
+                ushort bone = boneIndices[v + k]; int same = -1;
+                for (int u = 0; u < used; u++) if (j[u] == bone) { same = u; break; }
+                if (same >= 0) wt[same] += weight; else { j[used] = bone; wt[used] = weight; used++; }
+                sum += weight;
+            }
+            if (used == 0 || !(sum > 0)) { joints[v] = 0; weights[v] = 1f; continue; }
+            double rounded = 0; int largest = 0;
+            for (int u = 0; u < used; u++)
+            {
+                joints[v + u] = j[u]; weights[v + u] = (float)(wt[u] / sum); rounded += weights[v + u];
+                if (weights[v + u] > weights[v + largest]) largest = u;
+            }
+            weights[v + largest] += (float)(1.0 - rounded);      // le reste de l'arrondi va au plus gros poids : la somme en flottants est aussi proche de 1 que possible
+        }
+        return (joints, weights);
+    }
+
+    /// <summary>
+    /// Nœuds de la peau : l'armature (nœud 1, racine commune de tous les os, glTF le demande pour les os d'une même peau) puis un nœud par os
+    /// (nœud 2 + indice). La matrice monde d'un os au repos est l'inverse de sa matrice de repos inverse ; sa transformation locale s'en déduit par
+    /// celle de son parent. Écrite en translation, rotation et échelle quand la matrice s'y décompose exactement, en matrice sinon.
+    /// </summary>
+    private static void WriteBoneNodes(Utf8JsonWriter w, IReadOnlyList<MeshBone> bones)
+    {
+        var children = new List<int>[bones.Count]; var roots = new List<int>();
+        for (int i = 0; i < bones.Count; i++) children[i] = new List<int>();
+        for (int i = 0; i < bones.Count; i++) { if (bones[i].Parent < 0) roots.Add(i); else children[bones[i].Parent].Add(i); }
+        w.WriteStartObject(); w.WriteString("name", "Squelette");
+        w.WriteStartArray("children"); foreach (int root in roots) w.WriteNumberValue(2 + root); w.WriteEndArray();
+        w.WriteEndObject();
+        // matrices de repos inverses (double) et mondes ; une matrice singulière n'a pas d'inverse : identité, la peau y perd sa pose mais reste valide
+        var inverseBind = bones.Select(bone => bone.InverseBind.Select(v => (double)v).ToArray()).ToArray();
+        var world = inverseBind.Select(ib => Invert(ib) ?? Identity()).ToArray();
+        for (int i = 0; i < bones.Count; i++)
+        {
+            w.WriteStartObject();
+            if (bones[i].Name.Length > 0) w.WriteString("name", bones[i].Name);
+            if (children[i].Count > 0) { w.WriteStartArray("children"); foreach (int child in children[i]) w.WriteNumberValue(2 + child); w.WriteEndArray(); }
+            int parent = bones[i].Parent;
+            var parentInverse = parent < 0 ? Identity() : Invert(world[parent]) ?? Identity();
+            WriteTransform(w, Mul(parentInverse, world[i]));
+            w.WriteEndObject();
+        }
+    }
+
+    /// <summary>
+    /// Transformation locale d'un nœud : rien pour l'identité ; translation, rotation, échelle si la matrice s'y décompose (sans cisaillement) ; sinon la
+    /// matrice, fidèle mais que les lecteurs qui la décomposent (glTF-Transform, three.js) ramènent à une translation, une rotation et une échelle :
+    /// un cisaillement ne survit pas à ces lecteurs, c'est une limite de glTF et non de ce fichier.
+    /// </summary>
+    private static void WriteTransform(Utf8JsonWriter w, double[] local)
+    {
+        const double Tolerance = 1e-6;
+        static bool IsOne(double v) => Math.Abs(v - 1) < Tolerance;
+        static bool IsZero(double v) => Math.Abs(v) < Tolerance;
+        var t = new[] { local[12], local[13], local[14] };
+        double sx = Math.Sqrt(local[0] * local[0] + local[1] * local[1] + local[2] * local[2]);
+        double sy = Math.Sqrt(local[4] * local[4] + local[5] * local[5] + local[6] * local[6]);
+        double sz = Math.Sqrt(local[8] * local[8] + local[9] * local[9] + local[10] * local[10]);
+        if (Det3(local) < 0) sx = -sx;                                       // miroir : porté par l'échelle en X
+        bool affine = IsZero(local[3]) && IsZero(local[7]) && IsZero(local[11]) && IsOne(local[15]);
+        double[]? q = null;
+        if (affine && Math.Abs(sx) > 1e-9 && sy > 1e-9 && sz > 1e-9)
+        {
+            // colonnes de la rotation (divisées par l'échelle) : orthonormées sinon il y a cisaillement
+            double[] r = { local[0] / sx, local[1] / sx, local[2] / sx, local[4] / sy, local[5] / sy, local[6] / sy, local[8] / sz, local[9] / sz, local[10] / sz };
+            double d01 = r[0] * r[3] + r[1] * r[4] + r[2] * r[5], d02 = r[0] * r[6] + r[1] * r[7] + r[2] * r[8], d12 = r[3] * r[6] + r[4] * r[7] + r[5] * r[8];
+            if (Math.Abs(d01) < 1e-5 && Math.Abs(d02) < 1e-5 && Math.Abs(d12) < 1e-5)
+            {
+                double r00 = r[0], r10 = r[1], r20 = r[2], r01 = r[3], r11 = r[4], r21 = r[5], r02 = r[6], r12 = r[7], r22 = r[8];
+                double x, y, z, qw, trace = r00 + r11 + r22;
+                if (trace > 0) { double sc = 0.5 / Math.Sqrt(trace + 1); qw = 0.25 / sc; x = (r21 - r12) * sc; y = (r02 - r20) * sc; z = (r10 - r01) * sc; }
+                else if (r00 > r11 && r00 > r22) { double sc = 2 * Math.Sqrt(1 + r00 - r11 - r22); qw = (r21 - r12) / sc; x = 0.25 * sc; y = (r01 + r10) / sc; z = (r02 + r20) / sc; }
+                else if (r11 > r22) { double sc = 2 * Math.Sqrt(1 + r11 - r00 - r22); qw = (r02 - r20) / sc; x = (r01 + r10) / sc; y = 0.25 * sc; z = (r12 + r21) / sc; }
+                else { double sc = 2 * Math.Sqrt(1 + r22 - r00 - r11); qw = (r10 - r01) / sc; x = (r02 + r20) / sc; y = (r12 + r21) / sc; z = 0.25 * sc; }
+                double norm = Math.Sqrt(x * x + y * y + z * z + qw * qw);
+                if (norm > 1e-12) { if (qw < 0) norm = -norm; q = new[] { x / norm, y / norm, z / norm, qw / norm }; }
+            }
+        }
+        if (q != null)
+        {
+            // la décomposition doit redonner la matrice, à la précision d'un flottant près : sinon (cisaillement, rotation douteuse), on écrit la matrice
+            var rebuilt = Compose(t, q, new[] { sx, sy, sz });
+            double scale = Math.Max(1, t.Select(Math.Abs).Max());
+            if (rebuilt.Zip(local).Any(pair => Math.Abs(pair.First - pair.Second) > 1e-5 * scale)) q = null;
+        }
+        if (q == null)
+        {
+            if (local.Zip(Identity()).All(pair => Math.Abs(pair.First - pair.Second) < Tolerance)) return;
+            w.WriteStartArray("matrix"); foreach (var v in local) w.WriteNumberValue((float)v); w.WriteEndArray();
+            return;
+        }
+        static float Clean(double v) => Math.Abs(v) < Tolerance ? 0f : (float)v;           // pas de bruit d'arrondi du genre -2.2e-16 dans le fichier
+        if (!(IsZero(t[0]) && IsZero(t[1]) && IsZero(t[2]))) { w.WriteStartArray("translation"); foreach (var v in t) w.WriteNumberValue(Clean(v)); w.WriteEndArray(); }
+        if (!(IsZero(q[0]) && IsZero(q[1]) && IsZero(q[2]))) { w.WriteStartArray("rotation"); foreach (var v in q) w.WriteNumberValue(Clean(v)); w.WriteEndArray(); }
+        if (!(IsOne(sx) && IsOne(sy) && IsOne(sz))) { w.WriteStartArray("scale"); w.WriteNumberValue((float)sx); w.WriteNumberValue((float)sy); w.WriteNumberValue((float)sz); w.WriteEndArray(); }
+    }
+
+    /// <summary>Matrice (colonnes) de translation t, rotation q (x, y, z, w unitaire) et échelle s : la même formule que la lecture d'un nœud (LocalMatrix).</summary>
+    private static double[] Compose(double[] t, double[] q, double[] s)
+    {
+        double x = q[0], y = q[1], z = q[2], w = q[3];
+        return new double[]
+        {
+            (1 - 2 * (y * y + z * z)) * s[0], (2 * (x * y + z * w)) * s[0], (2 * (x * z - y * w)) * s[0], 0,
+            (2 * (x * y - z * w)) * s[1], (1 - 2 * (x * x + z * z)) * s[1], (2 * (y * z + x * w)) * s[1], 0,
+            (2 * (x * z + y * w)) * s[2], (2 * (y * z - x * w)) * s[2], (1 - 2 * (x * x + y * y)) * s[2], 0,
+            t[0], t[1], t[2], 1
+        };
+    }
+
+    /// <summary>Inverse d'une matrice 4×4 (colonnes) par élimination de Gauss-Jordan avec pivot partiel ; null si elle est singulière.</summary>
+    private static double[]? Invert(double[] a)
+    {
+        var m = new double[4, 8];
+        for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) { m[r, c] = a[c * 4 + r]; m[r, 4 + c] = r == c ? 1 : 0; }
+        for (int col = 0; col < 4; col++)
+        {
+            int pivot = col;
+            for (int r = col + 1; r < 4; r++) if (Math.Abs(m[r, col]) > Math.Abs(m[pivot, col])) pivot = r;
+            if (Math.Abs(m[pivot, col]) < 1e-12) return null;
+            if (pivot != col) for (int c = 0; c < 8; c++) (m[col, c], m[pivot, c]) = (m[pivot, c], m[col, c]);
+            double d = m[col, col];
+            for (int c = 0; c < 8; c++) m[col, c] /= d;
+            for (int r = 0; r < 4; r++)
+            {
+                if (r == col || m[r, col] == 0) continue;
+                double f = m[r, col];
+                for (int c = 0; c < 8; c++) m[r, c] -= f * m[col, c];
+            }
+        }
+        var result = new double[16];
+        for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) result[c * 4 + r] = m[r, 4 + c];
+        return result;
     }
 
     /// <summary>sRGB (0 à 255) -> valeur linéaire, comme glTF attend baseColorFactor.</summary>

@@ -22,6 +22,7 @@ Console.WriteLine("== RBF et PSO =="); StructuredBinaryTests.Run();
 Console.WriteLine("== Modèles : axe vertical à l'export GLB =="); ModelAxisTests.Run();
 Console.WriteLine("== Modèles : UV, tangentes et matériaux glTF =="); ModelGltfAttributesTests.Run();
 Console.WriteLine("== Modèles : coordonnées de texture OBJ =="); ModelObjUvTests.Run();
+Console.WriteLine("== Modèles : peau GLB =="); ModelSkinTests.Run();
 Console.WriteLine("== Modèles 3D =="); ModelTests.Run();
 Console.WriteLine("== Ressources ==");  ResourceTests.Run();
 Console.WriteLine("== Interface (ViewModels) =="); PresentationTests.Run();
