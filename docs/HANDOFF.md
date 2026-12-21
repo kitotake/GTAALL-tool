@@ -8,17 +8,17 @@
 
 | Branche | Tip | Contenu |
 |---|---|---|
-| `master` | `5e2d53d` | fusion des PR #2 et #3 : série 1 (`83ca496`) + série 4 (RPF7 mémoire bornée et imbriqué en place, indexeur RPF9, durcissement BMP/TGA/TTPF, fuzz, docs) + `patches/rage-series-3.mbox` et `rage-series-4.mbox` ajoutés par le propriétaire. Compile. **Ne contient pas** les séries 2 et 3. |
+| `master` | `fa02a98` | fusion des PR #2, #3 et #4 : série 1 (`83ca496`) + série 4 (RPF7 mémoire bornée et imbriqué en place, indexeur RPF9, durcissement BMP/TGA/TTPF, fuzz, docs) + **série 5** (séries 2 et 3 refaites, peau GLB, OBJ avec `.mtl`, voir ci-dessous) + un commit `.gitignore` du propriétaire. Compile ; 1 075 vérifications (1 081 avec les cas lourds), SmokeTests réussis, vérifiés sur ce commit. |
 | `feature/rage-series`, `feature/rage-series-3` | `83ca496` | **même commit** : série 1 (12 commits de l'assistant : RPF7 intégrité, projet `GtaAll.Rage`, RPF9 durci, MeshData étendu, M-3) + un commit du propriétaire. `feature/rage-series-3` n'a jamais reçu les commits de la série 3. |
 | `feature/rage-series-4` | `6dcd349` | série 4 (fusionnée dans `master`). |
-| `feature/rage-series-5` | voir `git log` | **ce travail**, posé sur `master` (`5e2d53d`) : 12 commits (dont la documentation et, à part, le retrait de `patches/`), voir ci-dessous. À pousser par le propriétaire. |
+| `feature/rage-series-5` | `5832541` | série 5 : 12 commits (dont la documentation et, à part, le retrait de `patches/`), posés sur `5e2d53d`. **Fusionnée dans `master`** (PR #4) ; son arbre est identique à celui du `.mbox` livré. |
 | `fix/cs0433-duplicate-types` | `ac0fc74` | ancienne ligne divergente : **ne pas fusionner**. |
 
 - **Les séries 2 et 3 : ce qui s'est réellement passé.** Les « 7 commits locaux » (`rage-series-2.mbox` : 3 patchs ; `rage-series-3.mbox` : 4 patchs) n'ont jamais existé sur le PC du propriétaire. Constat du 21 décembre : aucune trace de `rage-series-2` (fichier, référence Git, raccourci récent) ; `git fsck` ne trouve que deux commits orphelins, M-10 et M-11, soit les patchs 1/4 et 2/4 de la série 3 appliqués puis annulés quand le 3/4 a échoué faute de la série 2. `rage-series-2.mbox` est **introuvable**. Les séries 2 et 3 ont donc été **refaites** dans `feature/rage-series-5` :
   - **Série 3 rejouée telle quelle** sur `master` (auteurs, dates et messages d'origine) : M-11 fuzz des drawables, M-10 corrections signalées, M-4 glTF (UV, tangentes, matériaux, sommets partagés), M-4 OBJ (`vt`). Seule différence avec l'original : la ligne d'inscription de chaque test dans `Program.cs`, refaite à la main.
   - **Série 2 réécrite** d'après sa seule description (code et tests neufs, **ce ne sont pas les originaux**) : M-5 rotation Z→Y de l'export GLB (`MeshData.ZUpToYUp`, `ModelFormats.Write(…, zUp)`) ; P7-5 noms RPF7 interdits sous Windows lisibles et assainis à l'export (et correction de `FileNames.SanitizeSegment` pour `aux.tar.gz`) ; P7-8 message de signature RPF inconnue (`RpfSignature`). Si `rage-series-2.mbox` est retrouvé un jour, **ne pas l'appliquer en plus** : doublons et conflits assurés.
   - **Nouveau** : peau GLB (écriture et lecture), sortie OBJ avec `.mtl` voisin (`IExportCompanions`), graines à peau et à matériaux dans `tools/fuzz-readers`.
-- **État vérifié** (Linux, SDK .NET 10.0.116) : `feature/rage-series-5` = **1 075 vérifications** (1 081 avec `GTAALL_HEAVY_TESTS=1`), SmokeTests réussis, 0 avertissement, `tools/fuzz-readers` sans constat. **Jamais exécuté** : sous Windows, dans l'application WPF, sur une archive réelle du jeu.
+- **État vérifié** (Linux, SDK .NET 10.0.116) : `master` (`fa02a98`) = **1 075 vérifications** (1 081 avec `GTAALL_HEAVY_TESTS=1`), SmokeTests réussis, 0 avertissement, `tools/fuzz-readers` sans constat. **Jamais exécuté** : sous Windows, dans l'application WPF, sur une archive réelle du jeu.
 
 ## 2. Utilisateur et environnement
 - Windows (terminal `cmd`), dépôt local `C:\Users\ahmed\Pictures\gtaa\GTAALL-tool`. **Il pousse lui-même** sur GitHub : un assistant n'a aucun droit d'écriture et livre des branches à pousser ou des `.mbox` (`git am`). Francophone ; veut de l'autonomie, de la rigueur, des réponses honnêtes sur ce qui est vérifié, et du travail **par gros lots** plutôt que de petits pas qui s'arrêtent d'eux-mêmes.
@@ -42,7 +42,7 @@
 ## 4. Commandes
 ```bash
 dotnet build GtaAllTool.sln                                           # Windows (WPF inclus)
-dotnet run -c Release --project tests/GtaAll.Viewer.Tests             # 1 075 vérifications sur feature/rage-series-5
+dotnet run -c Release --project tests/GtaAll.Viewer.Tests             # 1 075 vérifications sur master
 dotnet run --project tests/GtaAll.Core.SmokeTests
 GTAALL_HEAVY_TESTS=1 dotnet run -c Release --project tests/GtaAll.Viewer.Tests   # cas lourds (≈ 1 Gio de RAM) : 1 081
 dotnet run -c Release --project tools/fuzz-readers -- --rounds 300    # fuzz des lecteurs, à relancer après toute modification d'un lecteur
@@ -77,11 +77,11 @@ Réseau autorisé : github.com, PyPI, npm, dépôts Ubuntu. Lire GitHub avec `gi
 - Licence : aucun fichier `LICENSE` ; `THIRD_PARTY_NOTICES.md` cite des descriptions de format sous GPL-3.0. À trancher par le propriétaire.
 - **Peau GLB** : un seul squelette, 4 influences par sommet, matrices de repos inverses obligatoires ; sinon le modèle est lu sans peau avec la raison dans la remarque. Le lecteur refuse une hiérarchie de nœuds de plus de **128 niveaux** (limite d'avant la peau) : une chaîne de plus de 128 os, que l'écriture produit sans limite, n'est pas relue. Un os cisaillé s'écrit en `matrix` ; les lecteurs qui décomposent la matrice (glTF-Transform, three.js) perdent le cisaillement.
 - **Export OBJ** : le `.mtl` voisin est créé par l'hôte (`IExportCompanions`, fourni par `BatchExporter.ExportOne`) sous un nom **sans espace** ; il remplace un ancien `.mtl` seulement si l'OBJ est lui-même remplacé, sinon il prend un autre nom (`x_2.mtl`). En OBJ, `usemtl` reste actif jusqu'au suivant : les parties sans matériau citent `sans_materiau` quand d'autres en ont un. Un hôte sans voisins (`Companions` nul) obtient l'OBJ d'avant, sans référence.
-- Les fichiers `patches/rage-series-3.mbox` et `rage-series-4.mbox` sont redondants une fois les séries appliquées : ils ont été retirés dans un commit à part, que le propriétaire peut écarter.
+- Les fichiers `patches/rage-series-3.mbox` et `rage-series-4.mbox` sont redondants une fois les séries appliquées : ils ont été retirés (dernier commit de la série 5).
 - Modèles GTA VI : sous-ensemble `.#dr`/`.#ft` statique, d'après des notes communautaires (`sous-tool/GTA6-Asset-Info`), sans textures, matériaux, squelette ni animations. Modèles GTA V (`.ydr`, `.yft`…) non gérés.
 
 ## 8. Backlog priorisé
-1. **Pousser `feature/rage-series-5`** et la fusionner, puis **l'essayer sous Windows** : exporter un GLB à peau, un OBJ avec `.mtl` (« Enregistrer sous » et export en lot), un STL en GLB (le modèle doit être debout).
+1. **L'essayer sous Windows** (la série 5 est fusionnée dans `master`, jamais exécutée là) : exporter un GLB à peau, un OBJ avec `.mtl` (« Enregistrer sous » et export en lot), un STL en GLB (le modèle doit être debout).
 2. **Rapport sur archive réelle** (un `.rpf` RPF9 de la copie légale du propriétaire, hors dépôt) : décide des deux découpeurs de pages RAGE et fait enfin passer un format de « synthétique » à « réel ».
 3. Lecture du `.mtl` (via `readSibling`) et des textures d'OBJ et de glTF ; les textures ne sont ni lues ni écrites.
 4. Peau : plus de 4 influences par sommet (garder les 4 plus fortes, renormalisées), plusieurs peaux, animations ; lecture itérative des hiérarchies de plus de 128 niveaux.

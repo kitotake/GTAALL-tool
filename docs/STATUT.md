@@ -1,6 +1,6 @@
 # Statut par format
 
-État au 21 décembre 2026, branche `feature/rage-series-5` : **1 075 vérifications** (1 081 avec `GTAALL_HEAVY_TESTS=1`), SmokeTests réussis, 0 avertissement. Mesures faites sous Linux avec le SDK .NET 10.0.116 : rien n'a été exécuté sous Windows ni dans l'application WPF.
+État au 21 décembre 2026, `master` (`fa02a98`, après la PR #4) : **1 075 vérifications** (1 081 avec `GTAALL_HEAVY_TESTS=1`), SmokeTests réussis, 0 avertissement. Mesures faites sous Linux avec le SDK .NET 10.0.116 : rien n'a été exécuté sous Windows ni dans l'application WPF.
 
 ## Trois niveaux de preuve, à ne pas confondre
 
