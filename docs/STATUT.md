@@ -1,6 +1,6 @@
 # Statut par format
 
-État au 18 décembre 2026, branche `feature/rage-series-4` : **911 vérifications** (917 avec `GTAALL_HEAVY_TESTS=1`), SmokeTests réussis, 0 avertissement. Mesures faites sous Linux avec le SDK .NET 10.0.116 : rien n'a été exécuté sous Windows ni dans l'application WPF.
+État au 21 décembre 2026, branche `feature/rage-series-5` : **1 075 vérifications** (1 081 avec `GTAALL_HEAVY_TESTS=1`), SmokeTests réussis, 0 avertissement. Mesures faites sous Linux avec le SDK .NET 10.0.116 : rien n'a été exécuté sous Windows ni dans l'application WPF.
 
 ## Trois niveaux de preuve, à ne pas confondre
 
@@ -18,9 +18,10 @@
 |---|---|---|---|
 | PNG, BMP, TGA, DDS (BC1 à BC7, non compressés) | Aperçu, export PNG/BMP/TGA | Référence indépendante (Pillow) ; fuzz | Sans objet (formats ouverts) |
 | WAV, Ogg Vorbis, Opus | Lecture, export WAV | Référence indépendante (libsndfile, libvorbis, libopus) ; fuzz | Sans objet |
-| OBJ, STL, PLY, glTF/GLB (géométrie) | Aperçu, conversion de l'un à l'autre | Référence indépendante (trimesh ; validateur Khronos pour les GLB écrits) ; fuzz | Sans objet |
+| OBJ, STL, PLY | Aperçu, conversion de l'un à l'autre. OBJ : coordonnées de texture (`vt`) lues et écrites ; à l'export, un **`.mtl` voisin** (couleur diffuse, opacité) cité par `mtllib` et `usemtl`, nommé d'après l'OBJ sans espace, sans jamais écraser un fichier étranger. Le `.mtl` n'est **pas lu**, ni les textures | Référence indépendante (trimesh relit l'OBJ et son `.mtl`) ; fuzz | Sans objet |
+| glTF / GLB | Aperçu, conversion. Lus et écrits : UV, matériaux (couleur, opacité, double face) et une **peau** (un squelette, 4 influences par sommet, matrices de repos inverses, un nœud par os). Tangentes écrites, non lues. Export en **Y vers le haut** : un modèle Z haut (STL, PLY, drawables GTA VI) est tourné à l'écriture GLB. Non lus ni écrits : textures, animations, plus de 4 influences par sommet, plusieurs peaux | Référence indépendante (validateur Khronos : aucune erreur ni avertissement sur les GLB écrits, peaux comprises ; glTF-Transform recalcule les matrices de nœuds d'os) ; fuzz | Sans objet |
 | ZIP | Navigation, ZIP imbriqués, ZIP64 | Fichiers produits par .NET : format standard | Sans objet |
-| **RPF7** (GTA V) | Index non chiffré : arborescence, entrées stockées, Deflate, ressources ; entrées anormales isolées sans refuser l'archive ; RPF7 imbriqué stocké **lu en place** (sans copie) ; mémoire bornée face aux index piégés | Synthétique ; fuzz (200 archives dans la suite, 40 000 mutations avec `tools/fuzz-readers`) | **Jamais.** Index ou entrées chiffrés : refusés, aucun déchiffrement |
+| **RPF7** (GTA V) | Index non chiffré : arborescence, entrées stockées, Deflate, ressources ; entrées anormales isolées sans refuser l'archive ; RPF7 imbriqué stocké **lu en place** (sans copie) ; mémoire bornée face aux index piégés ; entrées au **nom interdit sous Windows** (point ou espace final, caractère réservé, `aux.txt`…) lisibles et exportées sous un nom assaini ; signature inconnue : le message donne les octets lus et les signatures reconnues | Synthétique ; fuzz (200 archives dans la suite, 40 000 mutations avec `tools/fuzz-readers`) | **Jamais.** Index ou entrées chiffrés : refusés, aucun déchiffrement |
 | **RPF9** (GTA VI) | Récupération partielle par repérage de flux zlib ; noms internes quand ils sont lisibles ; export brut ; cache d'index (version 3) | Synthétique ; mesuré sur 791 Mio et 100 000 flux | **Jamais.** Noms d'origine indisponibles (table des matières chiffrée, non déchiffrée) |
 | Ressources RAGE : pages système et graphique | Deux implémentations : `Rpf9RageResourceSource` (Archives, utilisée par l'application) et `RageResourceSplitter` (`GtaAll.Rage`, utilisée par les tests et le rapport de conformité) | Synthétique | **Jamais.** Elles divergent avec un seul pointeur vers le flux suivant (la première exige 2 pointeurs, et 1 de plus par tranche de 64 Kio du flux suivant ; la seconde se contente de 1), avec une cible non alignée et sur une carte de pages invalide : seul un échantillon réel tranche |
 | Drawables et fragments GTA VI `.#dr` / `.#ft` | Aperçu statique expérimental : positions flottantes ou quantifiées, indices de meshlets | Synthétique | **Jamais.** Pas de textures, matériaux, squelette ni animations |
@@ -45,6 +46,8 @@ Rendu de l'application WPF (thèmes, icônes, mise en page), vue 3D (`Viewport3D
 | RPF7 de 8 Mo : 500 000 entrées vers un même nom de 1 000 caractères | 9,2 s, 3 Go alloués | refusé, 1,1 Go alloués |
 | Indexeur RPF9 : 791 Mio, 100 000 flux zlib | 9,3 s, 26,5 Go lus, 6,4 Go alloués | 6,2 s, 2,4 Go lus, 107 Mio alloués (index identique, entrée par entrée) |
 | Même archive : cache d'index relu / conteneur construit | — | 165 à 230 ms / 125 à 280 ms |
+| Peau GLB de 65 536 os (le maximum), en chaînes de 100 niveaux | — | écriture 554 ms, relecture 704 ms |
+| GLB de 20 000 os au bout d'une chaîne de 20 000 nœuds ordinaires | — | lecture 173 ms |
 
 ## Rapport de conformité sur un fichier réel
 
@@ -60,4 +63,4 @@ Les lignes `[échantillon réel]` donnent notamment « Concordance avec Rpf9Rage
 
 ## Robustesse face aux fichiers abîmés
 
-`tools/fuzz-readers` abîme au hasard les fichiers de référence de la suite et les traite comme l'application. Plus de 170 000 fichiers abîmés ont été traités. L'outil a signalé six cas réels : BMP (décalage de données ou taille d'en-tête négatifs : deux exceptions), TGA (profondeur incompatible avec le type d'image, palette de 0 ou 1 octet par entrée), TTPF (bloc préalloué à 1 Gio pour quelques octets ; lecture au-delà d'un bloc plus court que prévu). Leur correction a fait trouver quatre cas voisins à la lecture du code : hauteur BMP `int.MinValue`, flux zlib TTPF non borné, adresses de blocs TTPF décroissantes, mip TTPF de 1 Gio annoncée. Chacun a un test qui échoue sans le correctif. À relancer après toute modification d'un lecteur.
+`tools/fuzz-readers` abîme au hasard les fichiers de référence de la suite et les traite comme l'application. Plus de 170 000 fichiers abîmés ont été traités, puis environ 94 000 de plus sur le code de la peau GLB, des matériaux et de l'export OBJ (graines synthétiques ajoutées à l'outil : GLB et glTF à peau, GLB à matériaux, OBJ et `.mtl`), sans aucun constat. L'outil a signalé six cas réels : BMP (décalage de données ou taille d'en-tête négatifs : deux exceptions), TGA (profondeur incompatible avec le type d'image, palette de 0 ou 1 octet par entrée), TTPF (bloc préalloué à 1 Gio pour quelques octets ; lecture au-delà d'un bloc plus court que prévu). Leur correction a fait trouver quatre cas voisins à la lecture du code : hauteur BMP `int.MinValue`, flux zlib TTPF non borné, adresses de blocs TTPF décroissantes, mip TTPF de 1 Gio annoncée. Chacun a un test qui échoue sans le correctif. À relancer après toute modification d'un lecteur.
