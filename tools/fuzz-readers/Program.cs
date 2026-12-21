@@ -16,8 +16,12 @@
 //
 // Les graines sont synthétiques : l'outil prouve la robustesse des lecteurs face à des fichiers abîmés, pas leur conformité avec le jeu.
 using System.Diagnostics;
+using System.Text;
+using System.Text.Json.Nodes;
 using GtaAll.BuiltIn;
+using GtaAll.Core.Media;
 using GtaAll.Core.Resources;
+using GtaAll.Models;
 using static Rpf7Synth;
 
 int rounds = 300, first = 0, last = 1_000_000;
@@ -92,6 +96,34 @@ List<(string Name, byte[] Bytes)> CollectSeeds()
         new Entry("b.bin", Enumerable.Range(0, 3000).Select(i => (byte)(i % 11)).ToArray(), Kind.Deflate),
         new Entry("r.ydr", Enumerable.Range(0, 700).Select(i => (byte)i).ToArray(), Kind.Resource),
         new Entry("inner.rpf", inner))));
+
+    // Modèles que le jeu de tests ne fournit pas : une peau (six os, des poids), des matériaux (couleur, opacité) et leur OBJ avec son .mtl.
+    var pos = new float[] { 0, 0, 0, 1, 0, 0, 1, 2, 0, 0, 2, 0, 0, 0, 5, 1, 0, 5, 1, 2, 5, 0, 2, 5 };
+    var idx = new[] { 0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5 };
+    var uv = new float[16]; for (int i = 0; i < 16; i++) uv[i] = i / 16f;
+    float[] Translation(float x, float y, float z) => new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1 };
+    var bones = new[] { new MeshBone("racine", -1, Translation(0, 0, 0)), new MeshBone("milieu", 0, Translation(0, -1, -2)), new MeshBone("pointe", 1, Translation(0, -1, -4)),
+        new MeshBone("autre", -1, Translation(-5, 0, 0)), new MeshBone("fils", 3, Translation(-5, -1, 0)), new MeshBone("petit", 4, Translation(-5, -2, 0)) };
+    var joints = new ushort[] { 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 2, 0, 2, 3, 0, 0, 3, 4, 5, 0, 4, 5, 0, 0, 5, 5, 5, 5, 0, 1, 2, 3 };
+    var weights = new float[] { 1, 0, 0, 0, 0.7f, 0.3f, 0, 0, 0.2f, 0.3f, 0.5f, 0, 0.5f, 0.5f, 0, 0, 0.2f, 0.3f, 0.5f, 0, 0.4f, 0.6f, 0, 0, 2, 2, 2, 2, 0.1f, 0.2f, 0.3f, 0.4f };
+    var skinned = new MeshData(pos, idx, MeshData.ComputeSmoothNormals(pos, idx), null, "peau", new[] { uv }, null, joints, weights, null, bones);
+    var painted = new MeshData(pos, idx, null, new[] { new MeshPart("A", 0, 12, null, 0), new MeshPart("B", 12, 12, null, 1), new MeshPart("C", 24, 6, 0x3366CC), new MeshPart("D", 30, 6) },
+        "peint", new[] { uv }, null, null, null, new[] { new MeshMaterial("Rouge mat", 0xFF0000), new MeshMaterial("Verre", 0x88CCFF, 0.5f, true) });
+    byte[] Write(MeshData mesh, string format) { using var ms = new MemoryStream(); ModelFormats.Write(mesh, format, ms); return ms.ToArray(); }
+    var skinGlb = Write(skinned, "glb");
+    list.Add(("synth-skin.glb", skinGlb));
+    list.Add(("synth-materials.glb", Write(painted, "glb")));
+    {   // le même GLB à peau en glTF texte : un JSON dont les nombres sont des cibles de choix pour l'abîmer, et son tampon en base64
+        int jsonLength = BitConverter.ToInt32(skinGlb, 12); var json = JsonNode.Parse(Encoding.UTF8.GetString(skinGlb, 20, jsonLength))!.AsObject();
+        int binOffset = 20 + jsonLength + 8; var bin = skinGlb.AsSpan(binOffset, (int)json["buffers"]![0]!["byteLength"]!.GetValue<long>()).ToArray();
+        json["buffers"]![0]!["uri"] = "data:application/octet-stream;base64," + Convert.ToBase64String(bin);
+        list.Add(("synth-skin.gltf", Encoding.UTF8.GetBytes(json.ToJsonString())));
+    }
+    using (var obj = new MemoryStream()) using (var mtl = new MemoryStream())
+    {
+        ModelFormats.WriteObj(painted, obj, mtl, "synth-materials.mtl");
+        list.Add(("synth-materials.obj", obj.ToArray())); list.Add(("synth-materials.mtl", mtl.ToArray()));
+    }
     return list.GroupBy(x => x.Item1).Select(g => g.First()).OrderBy(x => x.Item1, StringComparer.Ordinal).ToList();
 }
 
@@ -150,7 +182,7 @@ void Visit(IResourceContainer parent, ResourceItem item, int depth, int caseRoun
     foreach (var format in handler.ExportFormats(item))
     {
         content.Position = 0;
-        handler.Export(new ExportRequest(item, content, format, new MemoryStream(), default, SiblingFiles.CreateReader(parent, item)));
+        handler.Export(new ExportRequest(item, content, format, new MemoryStream(), default, SiblingFiles.CreateReader(parent, item), new MemoryCompanions()));
     }
 }
 
@@ -164,4 +196,10 @@ void Guard(string name, int caseRound, Action action)
         var frame = ex.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("GtaAll."))?.Trim() ?? ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim();
         Report($"{ex.GetType().Name} {frame?.Split(" in ")[0]}", $"{name} tour {caseRound} : {ex.Message.Split('\n')[0]}");
     }
+}
+
+/// <summary>Un hôte qui offre des fichiers voisins (le .mtl d'un OBJ) : en mémoire, pour que l'export en écrive aussi.</summary>
+sealed class MemoryCompanions : IExportCompanions
+{
+    public Stream Create(string extension, out string fileName) { fileName = "fuzz" + extension; return new MemoryStream(); }
 }
