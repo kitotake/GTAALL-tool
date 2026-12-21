@@ -101,7 +101,7 @@ static class ModelUnreadTests
 
         var uv = Triangle();
         FirstPrimitive(uv)["attributes"]!.AsObject()["TEXCOORD_0"] = 0;
-        Check(PreviewGltf(uv).Unread!.StartsWith("coordonnées de texture (UV) :"), "glTF : TEXCOORD_0 -> « coordonnées de texture (UV) »");
+        Check(PreviewGltf(uv).Unread == null, "glTF : TEXCOORD_0 n'est plus un élément non lu (les coordonnées de texture sont lues depuis M-4)");
 
         var everything = Triangle();
         var attributes = FirstPrimitive(everything)["attributes"]!.AsObject();
@@ -110,7 +110,7 @@ static class ModelUnreadTests
         everything["images"] = JsonNode.Parse("""[ { "uri": "t.png" } ]""");
         everything["animations"] = JsonNode.Parse("""[ { "channels": [], "samplers": [] } ]""");
         var all = PreviewGltf(everything).Unread!;
-        var order = new[] { "coordonnées de texture (UV)", "textures", "animations", "peaux (squelette)", "cibles de morphing", "tangentes", "couleurs par sommet" };
+        var order = new[] { "textures", "animations", "peaux (squelette)", "cibles de morphing", "tangentes", "couleurs par sommet" };
         Check(order.All(all.Contains) && order.Select(o => all.IndexOf(o, StringComparison.Ordinal)).SequenceEqual(order.Select(o => all.IndexOf(o, StringComparison.Ordinal)).OrderBy(i => i)),
             "glTF : tous les éléments non lus sont cités, dans un ordre stable");
         var emptyArrays = Triangle();
@@ -121,9 +121,10 @@ static class ModelUnreadTests
         const string cube = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
         Check(Preview(registry, "a.obj", Encoding.UTF8.GetBytes(cube)).Unread == null, "OBJ simple : aucune ligne « Éléments non lus »");
         var withVt = Preview(registry, "b.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl rouge\nf 1/1 2/2 3/3\n"));
-        Check(withVt.Content is ModelContent { Mesh.TriangleCount: 1 } && withVt.Unread!.StartsWith("coordonnées de texture (vt), bibliothèque de matériaux (.mtl) :"), "OBJ avec vt et mtllib : les deux sont signalés");
-        Check(Preview(registry, "c.obj", Encoding.UTF8.GetBytes("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/1 3/1\n")).Unread!.StartsWith("coordonnées de texture (vt) :")
-              && Preview(registry, "d.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\n" + cube)).Unread!.StartsWith("bibliothèque de matériaux (.mtl) :"), "OBJ : vt seul, ou mtllib seul");
+        Check(withVt.Content is ModelContent { Mesh.TriangleCount: 1, Mesh.HasTexCoords: true } && withVt.Unread!.StartsWith("bibliothèque de matériaux (.mtl) :") && !withVt.Unread.Contains("vt"),
+            "OBJ avec vt et mtllib : les vt sont lus (plus signalés), seule la bibliothèque .mtl reste non lue");
+        Check(Preview(registry, "c.obj", Encoding.UTF8.GetBytes("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1 2/1 3/1\n")).Unread == null
+              && Preview(registry, "d.obj", Encoding.UTF8.GetBytes("mtllib m.mtl\n" + cube)).Unread!.StartsWith("bibliothèque de matériaux (.mtl) :"), "OBJ : vt seul -> rien de non lu ; mtllib seul -> la bibliothèque .mtl");
 
         // ---------------- PLY ----------------
         const string plyBody = "element face 1\nproperty list uchar int vertex_indices\nend_header\n";

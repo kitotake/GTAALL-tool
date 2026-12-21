@@ -36,6 +36,34 @@ public static class ModelFormats
         }
     }
 
+    /// <summary>
+    /// Comme <see cref="Write(MeshData, string, Stream)"/>, pour un maillage dont on connaît l'axe vertical probable (<paramref name="zUp"/>, voir
+    /// <see cref="Read"/>). glTF impose « Y vers le haut » : un modèle « Z vers le haut » est donc tourné à l'écriture GLB (fiche M-5), sans quoi il
+    /// s'afficherait couché dans tous les lecteurs glTF. OBJ, STL et PLY n'imposent aucun axe : leurs coordonnées restent celles du maillage.
+    /// </summary>
+    public static void Write(MeshData mesh, string formatId, Stream destination, bool zUp)
+    {
+        if (zUp && formatId == "glb") mesh = mesh.ZUpToYUp();
+        Write(mesh, formatId, destination);
+    }
+
+    /// <summary>
+    /// Écrit un OBJ avec ses matériaux : l'OBJ cite <paramref name="materialLibraryName"/> (mtllib) et le matériau de chaque partie (usemtl), et le
+    /// fichier .mtl est écrit dans <paramref name="materialLibrary"/> (couleur diffuse et opacité ; ni textures, ni double face). Un maillage sans
+    /// matériau ni couleur de partie n'a rien à décrire : seul l'OBJ est écrit, sans référence, et la valeur rendue est false. Le nom du .mtl ne doit
+    /// contenir ni espace ni caractère de contrôle : mtllib sépare ses noms par des espaces.
+    /// </summary>
+    /// <returns>Vrai si un .mtl a été écrit.</returns>
+    public static bool WriteObj(MeshData mesh, Stream obj, Stream materialLibrary, string materialLibraryName)
+    {
+        if (materialLibraryName.Length == 0 || materialLibraryName.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            throw new ArgumentException("Le nom du fichier de matériaux ne doit contenir ni espace ni caractère de contrôle.", nameof(materialLibraryName));
+        var materials = ObjMaterials.Plan(mesh);
+        if (materials != null) materials.WriteMtl(materialLibrary);
+        ObjFormat.Write(mesh, obj, materials, materials == null ? null : materialLibraryName);
+        return materials != null;
+    }
+
     /// <summary>Lit un modèle (pour les tests et les outils) : maillage, nom du format et axe vertical probable.</summary>
     public static (MeshData Mesh, string Format, bool ZUp) Read(byte[] data, string extension, Func<string, byte[]?>? readSibling = null)
     {
@@ -113,7 +141,15 @@ public sealed class ModelHandler : IResourceHandler
             res = ModelFormats.Parse(data, r.Item.Extension, r.ReadSibling);
         }
         r.Ct.ThrowIfCancellationRequested();
-        ModelFormats.Write(res.Mesh, r.Format.Id, r.Destination);
+        // OBJ : les matériaux vont dans un .mtl voisin que l'hôte nomme d'après le fichier ; sans voisin possible, l'OBJ ne cite rien (une référence pendante serait pire)
+        if (r.Format.Id == "obj" && r.Companions != null && ObjMaterials.Plan(res.Mesh) is { } materials)
+        {
+            string libraryName;
+            using (var library = r.Companions.Create(".mtl", out libraryName)) materials.WriteMtl(library);
+            ObjFormat.Write(res.Mesh, r.Destination, materials, libraryName);
+            return;
+        }
+        ModelFormats.Write(res.Mesh, r.Format.Id, r.Destination, res.ZUp);
     }
 }
 

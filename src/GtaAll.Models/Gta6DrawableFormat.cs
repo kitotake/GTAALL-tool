@@ -28,6 +28,9 @@ internal static class Gta6DrawableFormat
         var parts = new List<MeshPart>();
         var decoded = new HashSet<(int VertexDescriptor, int IndexDescriptor)>();
         bool allHaveNormals = true;
+        // Corrections appliquées à la lecture, comptées pour être dites à l'utilisateur plutôt que faites en silence (fiche M-10).
+        int flipped = 0, degenerate = 0, withoutNormals = 0;
+        var axisModes = new SortedSet<uint>();
 
         for (int record = 0; record <= system.Length - GeometrySize; record += 8)
         {
@@ -52,7 +55,10 @@ internal static class Gta6DrawableFormat
             int indexStart = indices.Count;
             positions.AddRange(geometry.Positions);
             foreach (int index in geometry.Indices) indices.Add(checked(vertexBase + index));
-            if (geometry.Normals == null) allHaveNormals = false;
+            flipped += geometry.Flipped;
+            degenerate += geometry.Degenerate;
+            if (geometry.Axis is { } axisMode) axisModes.Add(axisMode);
+            if (geometry.Normals == null) { allHaveNormals = false; withoutNormals++; }
             else normals.AddRange(geometry.Normals);
             parts.Add(new MeshPart($"Géométrie {parts.Count + 1}", indexStart, geometry.Indices.Length));
         }
@@ -61,8 +67,13 @@ internal static class Gta6DrawableFormat
             throw new NotSupportedException($"Ressource {resourceName} : aucune paire de tampons géométriques 0x1601/0x1380 reconnue.");
 
         var mesh = new MeshData(positions.ToArray(), indices.ToArray(), allHaveNormals ? normals.ToArray() : null, parts, resourceName);
+        string corrections = $" Corrections appliquées à la lecture : {flipped:N0} triangle(s) sur {mesh.TriangleCount:N0} retourné(s) d'après les normales décodées";
+        if (degenerate > 0) corrections += $" ; {degenerate:N0} triangle(s) dégénéré(s) ignoré(s)";
+        if (axisModes.Count > 0) corrections += $" ; positions quantifiées : composantes permutées selon le mode d'axes {string.Join(", ", axisModes)} (2 : a b c, 1 : b c a, 0 : c b a)";
+        if (withoutNormals > 0) corrections += $" ; {withoutNormals:N0} géométrie(s) sans normales décodées, ordre des triangles d'origine conservé";
         return new ParseResult(mesh, $"GTA VI RAGE {resourceName}", true,
-            "Aperçu statique : géométries repérées via les enregistrements documentés; ordre, transformations et LOD du drawable non reconstitués. Textures, matériaux, skinning et animations non décodés.");
+            "Aperçu statique : géométries repérées via les enregistrements documentés; ordre, transformations et LOD du drawable non reconstitués. Textures, matériaux, skinning et animations non décodés."
+            + corrections + ".");
     }
 
     private static string? FindResourceName(ReadOnlySpan<byte> system)
@@ -137,9 +148,9 @@ internal static class Gta6DrawableFormat
         else DecodeFloatPositions(vertexData, positionOffset, vertexCount, positions, ct);
 
         float[]? normals = DecodeNormals(vertexData, offsets, formats, vertexCount, quantized, ct);
-        int[] indices = DecodeMeshletIndices(indexData, vertexCount, ct);
-        if (normals != null) OrientTriangles(positions, normals, indices, ct);
-        return new Geometry(positions, normals, indices);
+        int[] indices = DecodeMeshletIndices(indexData, vertexCount, out int degenerate, ct);
+        int flipped = normals != null ? OrientTriangles(positions, normals, indices, ct) : 0;
+        return new Geometry(positions, normals, indices, flipped, degenerate, quantized ? ReadU32(vertexData, 0x6C) : null);
     }
 
     private static void DecodeQuantizedPositions(ReadOnlySpan<byte> data, int vertexCount, float[] destination, CancellationToken ct)
@@ -223,8 +234,10 @@ internal static class Gta6DrawableFormat
 
     private static float Sign(float value) => value < 0 ? -1 : 1;
 
-    private static void OrientTriangles(float[] positions, float[] normals, int[] indices, CancellationToken ct)
+    /// <summary>Retourne les triangles dont le sens contredit les normales décodées ; renvoie leur nombre, pour le dire à l'utilisateur.</summary>
+    private static int OrientTriangles(float[] positions, float[] normals, int[] indices, CancellationToken ct)
     {
+        int flipped = 0;
         for (int i = 0; i < indices.Length; i += 3)
         {
             if ((i & 0x3FFF) == 0) ct.ThrowIfCancellationRequested();
@@ -237,8 +250,12 @@ internal static class Gta6DrawableFormat
             double expectedY = normals[a + 1] + normals[b + 1] + normals[c + 1];
             double expectedZ = normals[a + 2] + normals[b + 2] + normals[c + 2];
             if (nx * expectedX + ny * expectedY + nz * expectedZ < 0)
+            {
                 (indices[i + 1], indices[i + 2]) = (indices[i + 2], indices[i + 1]);
+                flipped++;
+            }
         }
+        return flipped;
     }
 
     private static void SetAxes(float[] destination, int vertex, float a, float b, float c, uint axis)
@@ -252,8 +269,9 @@ internal static class Gta6DrawableFormat
         }
     }
 
-    private static int[] DecodeMeshletIndices(ReadOnlySpan<byte> data, int vertexCount, CancellationToken ct)
+    private static int[] DecodeMeshletIndices(ReadOnlySpan<byte> data, int vertexCount, out int degenerate, CancellationToken ct)
     {
+        degenerate = 0;
         if (data.Length < 12) throw new InvalidDataException("Tampon d'indices meshlet RAGE tronqué.");
         int meshletCount = ReadU16(data, 0);
         int triangleCount = ReadU16(data, 4);
@@ -298,7 +316,7 @@ internal static class Gta6DrawableFormat
             int a = Resolve((int)(packed & 0x7F), remapStarts[m], remapEnd, data, remapDataOffset, vertexCount);
             int b = Resolve((int)((packed >> 7) & 0x7F), remapStarts[m], remapEnd, data, remapDataOffset, vertexCount);
             int c = Resolve((int)((packed >> 14) & 0x7F), remapStarts[m], remapEnd, data, remapDataOffset, vertexCount);
-            if (a == b || b == c || a == c) continue;
+            if (a == b || b == c || a == c) { degenerate++; continue; }
             output.Add(a); output.Add(b); output.Add(c);
         }
         if (output.Count == 0) throw new InvalidDataException("Le tampon meshlet RAGE ne contient aucun triangle non dégénéré.");
@@ -357,5 +375,5 @@ internal static class Gta6DrawableFormat
         public ReadOnlySpan<byte> Data { get; }
     }
 
-    private sealed record Geometry(float[] Positions, float[]? Normals, int[] Indices);
+    private sealed record Geometry(float[] Positions, float[]? Normals, int[] Indices, int Flipped, int Degenerate, uint? Axis);
 }

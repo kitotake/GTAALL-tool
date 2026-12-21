@@ -22,8 +22,13 @@ public sealed class BatchExporter
     private readonly ResourceRegistry _registry;
     public BatchExporter(ResourceRegistry registry) => _registry = registry;
 
-    /// <summary>Exporte un seul élément vers un chemin de fichier choisi (« Enregistrer sous »). Écriture atomique (fichier .part puis renommage).</summary>
-    public void ExportOne(IResourceContainer container, ResourceItem item, ExportFormat format, string destinationFile, CancellationToken ct = default)
+    /// <summary>
+    /// Exporte un seul élément vers un chemin de fichier choisi (« Enregistrer sous »). Écriture atomique (fichier .part puis renommage), voisins compris :
+    /// un format qui écrit des fichiers voisins (le .mtl d'un OBJ) les crée à côté, sous un nom qui suit celui du fichier principal ; ils remplacent ceux
+    /// d'une exportation précédente quand le fichier principal est lui-même remplacé, et prennent un autre nom sinon, pour ne jamais écraser un fichier
+    /// étranger. <paramref name="reserved"/> : chemins déjà pris par le lot en cours, auxquels les voisins s'ajoutent.
+    /// </summary>
+    public void ExportOne(IResourceContainer container, ResourceItem item, ExportFormat format, string destinationFile, CancellationToken ct = default, ISet<string>? reserved = null)
     {
         if (item.IsFolder) throw new InvalidOperationException("Un dossier ne s'exporte qu'avec l'export en lot.");
         if (item.Unavailable != null) throw new InvalidOperationException(item.Unavailable);
@@ -31,6 +36,7 @@ public sealed class BatchExporter
         if (container.SourceDirectory != null) SafeFileAccess.EnsureOutputOutsideSources(container.SourceDirectory, dir);
         Directory.CreateDirectory(dir);
         var part = destinationFile + ".part";
+        var companions = new CompanionFiles(destinationFile, File.Exists(destinationFile), reserved);
         try
         {
             using (var src = container.OpenRead(item))
@@ -43,12 +49,13 @@ public sealed class BatchExporter
                     var head = StreamUtil.ReadHead(seekable, ResourceRegistry.HeadSize);
                     var handler = _registry.FindHandler(item, head)
                         ?? throw new NotSupportedException($"Aucun module ne sait convertir {item.Name}.");
-                    handler.Export(new ExportRequest(item, seekable, format, dst, ct, SiblingFiles.CreateReader(container, item)));
+                    handler.Export(new ExportRequest(item, seekable, format, dst, ct, SiblingFiles.CreateReader(container, item), companions));
                 }
             }
+            companions.Commit();                         // les voisins d'abord : le fichier principal ne cite jamais un fichier qui manque
             File.Move(part, destinationFile, true);
         }
-        catch { TryDelete(part); throw; }
+        catch { TryDelete(part); companions.Rollback(); throw; }
     }
 
     public BatchResult Run(IResourceContainer container, IReadOnlyList<ResourceItem> items, BatchExportOptions options,
@@ -97,7 +104,7 @@ public sealed class BatchExporter
                 }
                 reserved.Add(target);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                ExportOne(container, item, format, target, ct);
+                ExportOne(container, item, format, target, ct, reserved);
                 ok++;
             }
             catch (OperationCanceledException) { cancelled = true; break; }
@@ -111,6 +118,53 @@ public sealed class BatchExporter
         }
         progress?.Report(new BatchProgress(done, files.Count, "", ok, fail, skipped));
         return new BatchResult(ok, fail, skipped, cancelled, outDir, failures);
+    }
+
+    /// <summary>Fichiers voisins d'un export : écrits en .part, renommés ensemble à la réussite, supprimés à l'échec.</summary>
+    private sealed class CompanionFiles : IExportCompanions
+    {
+        private readonly string _main; private readonly bool _mainReplaced; private readonly ISet<string>? _reserved;
+        private readonly List<(FileStream Stream, string Part, string Target, bool Existed)> _files = new();
+        private readonly List<string> _created = new();      // voisins déjà en place qui n'existaient pas avant cet export : supprimés si le principal échoue ensuite
+        public CompanionFiles(string mainFile, bool mainReplaced, ISet<string>? reserved) { _main = Path.GetFullPath(mainFile); _mainReplaced = mainReplaced; _reserved = reserved; }
+
+        public Stream Create(string extension, out string fileName)
+        {
+            if (!extension.StartsWith('.')) extension = "." + extension;
+            var dir = Path.GetDirectoryName(_main)!;
+            // le nom est cité par le fichier principal, où une espace séparerait deux noms (mtllib) : il n'en a pas
+            var stem = FileNames.SanitizeSegment(Path.GetFileNameWithoutExtension(_main).Replace(' ', '_'));
+            int number = 1; string target;
+            while (true)
+            {
+                target = Path.Combine(dir, (number == 1 ? stem : $"{stem}_{number}") + extension);
+                bool taken = _files.Any(f => string.Equals(f.Target, target, StringComparison.OrdinalIgnoreCase)) || (_reserved?.Contains(target) ?? false)
+                    || Directory.Exists(target) || (File.Exists(target) && !_mainReplaced);       // un fichier existant n'est remplacé que si le principal l'est aussi
+                if (!taken) break;
+                number++;
+            }
+            _reserved?.Add(target);
+            var part = target + ".part";
+            var stream = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None);
+            _files.Add((stream, part, target, File.Exists(target)));
+            fileName = Path.GetFileName(target);
+            return stream;
+        }
+
+        public void Commit()
+        {
+            foreach (var file in _files) file.Stream.Dispose();
+            foreach (var (_, part, target, existed) in _files) { File.Move(part, target, true); if (!existed) _created.Add(target); }
+            _files.Clear();
+        }
+
+        /// <summary>Ne laisse rien derrière l'export : les .part, et les voisins que cet export a créés (ceux qu'il a remplacés ne peuvent pas être restaurés).</summary>
+        public void Rollback()
+        {
+            foreach (var (stream, part, _, _) in _files) { try { stream.Dispose(); } catch (IOException) { } TryDelete(part); }
+            foreach (var target in _created) TryDelete(target);
+            _files.Clear(); _created.Clear();
+        }
     }
 
     private static void TryDelete(string p) { try { if (File.Exists(p)) File.Delete(p); } catch (IOException) { } catch (UnauthorizedAccessException) { } }

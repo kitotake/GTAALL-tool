@@ -6,7 +6,8 @@ public static class FileNames
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "COM\u00B9", "COM\u00B2", "COM\u00B3", "LPT\u00B9", "LPT\u00B2", "LPT\u00B3"      // Windows réserve aussi les exposants (documentation « Naming Files, Paths, and Namespaces »)
     };
     private const int MaxSegment = 120;
 
@@ -17,7 +18,8 @@ public static class FileNames
         var chars = name.Select(c => bad.Contains(c) || char.IsControl(c) ? '_' : c).ToArray();
         var s = new string(chars).TrimEnd(' ', '.').TrimStart(' ');
         if (s.Length == 0) return "_";
-        var stem = Path.GetFileNameWithoutExtension(s);
+        // Windows réserve « CON » mais aussi « CON.txt » et « CON.tar.gz » : tout ce qui précède le premier point compte, espaces finaux ignorés.
+        var stem = s.Split('.')[0].TrimEnd(' ');
         if (Reserved.Contains(stem)) s = "_" + s;
         if (s.Length > MaxSegment)
         {

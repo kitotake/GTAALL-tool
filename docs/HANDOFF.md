@@ -1,21 +1,24 @@
 # HANDOFF — contexte compressé pour reprendre le projet
 
-> Écrit pour qu'un autre assistant (ou développeur) reprenne **sans relire les conversations**. Mis à jour le 18 décembre 2026. Tout ce qui est affirmé a été vérifié, sauf mention « non vérifié ». Langue de travail : **français** (messages, commentaires, docs, noms de tests). Statut par format : `docs/STATUT.md`.
+> Écrit pour qu'un autre assistant (ou développeur) reprenne **sans relire les conversations**. Mis à jour le 21 décembre 2026. Tout ce qui est affirmé a été vérifié, sauf mention « non vérifié ». Langue de travail : **français** (messages, commentaires, docs, noms de tests). Statut par format : `docs/STATUT.md`.
 
 ## 1. En une minute
 - **Projet** : GTAALL-tool — visionneuse de ressources C# / .NET 10 / WPF, lecture seule, pour explorer les fichiers d'**une copie du jeu que possède l'utilisateur** (dépôt GitHub `kitotake/GTAALL-tool`). Explorateur (arbre, liste, filtres, recherche), visionneuses (image, modèle 3D, son, texte, hexadécimal), archives ZIP / RPF7 / RPF9 / TTPF / AWC ouvertes comme des dossiers, export individuel et en lot avec conversion.
-- **Branches sur GitHub** (vérifié le 18 décembre 2026) :
+- **Branches sur GitHub** (vérifié le 21 décembre 2026 par `git ls-remote`) :
 
 | Branche | Tip | Contenu |
 |---|---|---|
-| `master` | `630a680` | commit « FIX » du propriétaire. **Ne compile pas** (CS0173, `Rpf9Container.cs`) : corrigé par le premier commit de `feature/rage-series`. |
-| `feature/rage-series` | `83ca496` | 12 commits de l'assistant (RPF7 intégrité, projet `GtaAll.Rage`, RPF9 durci, MeshData étendu, M-3) + un commit du propriétaire (`patches/`, `tools/rage-series/`). |
-| `feature/rage-series-4` | voir `git log` | **ce travail**, posé sur `feature/rage-series` : mémoire RPF7 bornée (P7-7), RPF7 imbriqué lu en place (P7-6), indexeur RPF9 allégé (P9-6), durcissement BMP/TGA/TTPF, outil de fuzz, documentation, nettoyage de l'échafaudage d'intégration. |
+| `master` | `5e2d53d` | fusion des PR #2 et #3 : série 1 (`83ca496`) + série 4 (RPF7 mémoire bornée et imbriqué en place, indexeur RPF9, durcissement BMP/TGA/TTPF, fuzz, docs) + `patches/rage-series-3.mbox` et `rage-series-4.mbox` ajoutés par le propriétaire. Compile. **Ne contient pas** les séries 2 et 3. |
+| `feature/rage-series`, `feature/rage-series-3` | `83ca496` | **même commit** : série 1 (12 commits de l'assistant : RPF7 intégrité, projet `GtaAll.Rage`, RPF9 durci, MeshData étendu, M-3) + un commit du propriétaire. `feature/rage-series-3` n'a jamais reçu les commits de la série 3. |
+| `feature/rage-series-4` | `6dcd349` | série 4 (fusionnée dans `master`). |
+| `feature/rage-series-5` | voir `git log` | **ce travail**, posé sur `master` (`5e2d53d`) : 12 commits (dont la documentation et, à part, le retrait de `patches/`), voir ci-dessous. À pousser par le propriétaire. |
 | `fix/cs0433-duplicate-types` | `ac0fc74` | ancienne ligne divergente : **ne pas fusionner**. |
 
-- **Non poussé au moment de cette rédaction** : 7 commits locaux du propriétaire, livrés en `rage-series-2.mbox` (rotation Z→Y de l'export GLB, M-5 ; message de signature RPF inconnue, P7-8 ; noms RPF7 interdits sous Windows assainis à l'export, P7-5) et `rage-series-3.mbox` (UV, tangentes et matériaux glTF/GLB, lus et écrits ; UV `vt` en OBJ, M-4 ; correction d'un GLB à N parties relu avec N fois les sommets ; corrections du décodeur de drawables M-10 et son fuzz M-11). Une conversation précédente les a vérifiés (954 vérifications, 960 avec les cas lourds, sur `83ca496` + ces 7 commits). **Je ne les ai pas vus** : ils ne sont ni sur GitHub ni dans les fichiers fournis.
-- **Ordre à suivre** : pousser les 7 commits (`feature/rage-series-3`), puis appliquer `feature/rage-series-4` par-dessus (`git am --3way --ignore-whitespace`, ou `git rebase`). Fichiers où un conflit est possible, que je n'ai pas pu tester faute d'avoir ces 7 commits : `Rpf7Container.cs` (P7-5), `Rpf9Container.cs` (P7-8), `tests/GtaAll.Viewer.Tests/Program.cs` (inscription des tests), et la documentation. Les tests ajoutés ici sont dans des fichiers nouveaux. Résultat attendu après fusion : **986 vérifications (992 avec les cas lourds)** = 954 + 32 ajoutées ici (estimation, à confirmer).
-- **État vérifié** (Linux, SDK .NET 10.0.116) : `feature/rage-series-4` = **911 vérifications** (917 avec `GTAALL_HEAVY_TESTS=1`), SmokeTests réussis, 0 avertissement. **Jamais exécuté** : sous Windows, dans l'application WPF, sur une archive réelle du jeu.
+- **Les séries 2 et 3 : ce qui s'est réellement passé.** Les « 7 commits locaux » (`rage-series-2.mbox` : 3 patchs ; `rage-series-3.mbox` : 4 patchs) n'ont jamais existé sur le PC du propriétaire. Constat du 21 décembre : aucune trace de `rage-series-2` (fichier, référence Git, raccourci récent) ; `git fsck` ne trouve que deux commits orphelins, M-10 et M-11, soit les patchs 1/4 et 2/4 de la série 3 appliqués puis annulés quand le 3/4 a échoué faute de la série 2. `rage-series-2.mbox` est **introuvable**. Les séries 2 et 3 ont donc été **refaites** dans `feature/rage-series-5` :
+  - **Série 3 rejouée telle quelle** sur `master` (auteurs, dates et messages d'origine) : M-11 fuzz des drawables, M-10 corrections signalées, M-4 glTF (UV, tangentes, matériaux, sommets partagés), M-4 OBJ (`vt`). Seule différence avec l'original : la ligne d'inscription de chaque test dans `Program.cs`, refaite à la main.
+  - **Série 2 réécrite** d'après sa seule description (code et tests neufs, **ce ne sont pas les originaux**) : M-5 rotation Z→Y de l'export GLB (`MeshData.ZUpToYUp`, `ModelFormats.Write(…, zUp)`) ; P7-5 noms RPF7 interdits sous Windows lisibles et assainis à l'export (et correction de `FileNames.SanitizeSegment` pour `aux.tar.gz`) ; P7-8 message de signature RPF inconnue (`RpfSignature`). Si `rage-series-2.mbox` est retrouvé un jour, **ne pas l'appliquer en plus** : doublons et conflits assurés.
+  - **Nouveau** : peau GLB (écriture et lecture), sortie OBJ avec `.mtl` voisin (`IExportCompanions`), graines à peau et à matériaux dans `tools/fuzz-readers`.
+- **État vérifié** (Linux, SDK .NET 10.0.116) : `feature/rage-series-5` = **1 075 vérifications** (1 081 avec `GTAALL_HEAVY_TESTS=1`), SmokeTests réussis, 0 avertissement, `tools/fuzz-readers` sans constat. **Jamais exécuté** : sous Windows, dans l'application WPF, sur une archive réelle du jeu.
 
 ## 2. Utilisateur et environnement
 - Windows (terminal `cmd`), dépôt local `C:\Users\ahmed\Pictures\gtaa\GTAALL-tool`. **Il pousse lui-même** sur GitHub : un assistant n'a aucun droit d'écriture et livre des branches à pousser ou des `.mbox` (`git am`). Francophone ; veut de l'autonomie, de la rigueur, des réponses honnêtes sur ce qui est vérifié, et du travail **par gros lots** plutôt que de petits pas qui s'arrêtent d'eux-mêmes.
@@ -39,14 +42,14 @@
 ## 4. Commandes
 ```bash
 dotnet build GtaAllTool.sln                                           # Windows (WPF inclus)
-dotnet run -c Release --project tests/GtaAll.Viewer.Tests             # 911 vérifications sur feature/rage-series-4
+dotnet run -c Release --project tests/GtaAll.Viewer.Tests             # 1 075 vérifications sur feature/rage-series-5
 dotnet run --project tests/GtaAll.Core.SmokeTests
-GTAALL_HEAVY_TESTS=1 dotnet run -c Release --project tests/GtaAll.Viewer.Tests   # cas lourds (≈ 1 Gio de RAM) : 917
+GTAALL_HEAVY_TESTS=1 dotnet run -c Release --project tests/GtaAll.Viewer.Tests   # cas lourds (≈ 1 Gio de RAM) : 1 081
 dotnet run -c Release --project tools/fuzz-readers -- --rounds 300    # fuzz des lecteurs, à relancer après toute modification d'un lecteur
 ```
 Rapport sur archive réelle : `GTAALL_SAMPLES_DIR=<dossier> GTAALL_REPORT_DIR=<dossier>` avant la suite Viewer (détails dans `docs/STATUT.md`).
 
-## 5. Recette du bac à sable Linux (vérifiée le 18 décembre 2026)
+## 5. Recette du bac à sable Linux (vérifiée le 21 décembre 2026)
 ```bash
 git clone https://github.com/kitotake/GTAALL-tool.git && cd GTAALL-tool && git checkout <branche>
 bash tools/sandbox-setup.sh        # installe les SDK 8 et 10 s'ils manquent ; construit NVorbis et Concentus dans /tmp/localfeed (nuget.org est injoignable)
@@ -57,7 +60,7 @@ dotnet run --no-build -c Release --project tests/GtaAll.Viewer.Tests
 Réseau autorisé : github.com, PyPI, npm, dépôts Ubuntu. Lire GitHub avec `git clone` et `git ls-remote` (vérifiés), pas avec une récupération de page. Projets sans paquet : `--source /tmp/emptyfeed`. Contrôles externes : `pip install trimesh --break-system-packages`, `npm install gltf-validator` dans un dossier hors dépôt puis `NODE_PATH=<dossier>/node_modules node tools/validate-glb.js <DOSSIER de GLB>` (le script prend un dossier). **Après une mutation de test, recompiler avant de relancer** : restaurer le source ne restaure pas le binaire.
 
 ## 6. Vérifié / non vérifié
-**Vérifié (tests exécutés)** : décodeurs PNG/DDS/BMP/TGA contre Pillow ; WAV/Vorbis/Opus contre libsndfile ; analyseurs 3D contre trimesh ; GLB écrits validés par le validateur Khronos ; ZIP, RPF7, RPF9, TTPF, AWC, RBF, PSO **synthétiques** ; export en lot ; cache ; ViewModels (faux thread d'interface) ; XAML (liaisons, ressources, gestionnaires) ; fuzz : plus de 170 000 fichiers abîmés par `tools/fuzz-readers` (six cas signalés, corrigés avec quatre cas voisins : voir `docs/STATUT.md`) ; mesures de performance sur archives synthétiques.
+**Vérifié (tests exécutés)** : décodeurs PNG/DDS/BMP/TGA contre Pillow ; WAV/Vorbis/Opus contre libsndfile ; analyseurs 3D contre trimesh ; GLB écrits (peaux comprises) validés par le validateur Khronos, matrices de nœuds d'os recalculées par glTF-Transform, OBJ + `.mtl` relus par trimesh ; ZIP, RPF7, RPF9, TTPF, AWC, RBF, PSO **synthétiques** ; export en lot ; cache ; ViewModels (faux thread d'interface) ; XAML (liaisons, ressources, gestionnaires) ; fuzz : plus de 170 000 fichiers abîmés par `tools/fuzz-readers` (six cas signalés, corrigés avec quatre cas voisins : voir `docs/STATUT.md`), puis environ 94 000 de plus sur la peau, les matériaux et l'OBJ sans constat ; mesures de performance sur archives synthétiques.
 **Non vérifié** : lancement réel et rendu de l'application (thèmes, icônes, vue 3D `Viewport3D`) ; lecture audio NAudio ; décodage WIC ; **toute archive réelle du jeu**. Un test synthétique prouve que le code relit ce qu'un générateur écrit d'après une description ; il ne prouve pas que le jeu écrit la même chose.
 
 ## 7. Pièges et décisions à connaître
@@ -72,18 +75,20 @@ Réseau autorisé : github.com, PyPI, npm, dépôts Ubuntu. Lire GitHub avec `gi
 - BMP 32 bits : alpha uniquement via masque V4/V5. Adresses TTPF : pages de 4 Kio relatives à `0x1000`.
 - **Ne jamais committer `bin/` ni `obj/`**. Ne jamais travailler directement sur `master`.
 - Licence : aucun fichier `LICENSE` ; `THIRD_PARTY_NOTICES.md` cite des descriptions de format sous GPL-3.0. À trancher par le propriétaire.
+- **Peau GLB** : un seul squelette, 4 influences par sommet, matrices de repos inverses obligatoires ; sinon le modèle est lu sans peau avec la raison dans la remarque. Le lecteur refuse une hiérarchie de nœuds de plus de **128 niveaux** (limite d'avant la peau) : une chaîne de plus de 128 os, que l'écriture produit sans limite, n'est pas relue. Un os cisaillé s'écrit en `matrix` ; les lecteurs qui décomposent la matrice (glTF-Transform, three.js) perdent le cisaillement.
+- **Export OBJ** : le `.mtl` voisin est créé par l'hôte (`IExportCompanions`, fourni par `BatchExporter.ExportOne`) sous un nom **sans espace** ; il remplace un ancien `.mtl` seulement si l'OBJ est lui-même remplacé, sinon il prend un autre nom (`x_2.mtl`). En OBJ, `usemtl` reste actif jusqu'au suivant : les parties sans matériau citent `sans_materiau` quand d'autres en ont un. Un hôte sans voisins (`Companions` nul) obtient l'OBJ d'avant, sans référence.
+- Les fichiers `patches/rage-series-3.mbox` et `rage-series-4.mbox` sont redondants une fois les séries appliquées : ils ont été retirés dans un commit à part, que le propriétaire peut écarter.
 - Modèles GTA VI : sous-ensemble `.#dr`/`.#ft` statique, d'après des notes communautaires (`sous-tool/GTA6-Asset-Info`), sans textures, matériaux, squelette ni animations. Modèles GTA V (`.ydr`, `.yft`…) non gérés.
 
 ## 8. Backlog priorisé
-1. **Pousser les 7 commits locaux**, puis fusionner `feature/rage-series-4` par-dessus et relancer les trois suites (986 / 992 attendus).
+1. **Pousser `feature/rage-series-5`** et la fusionner, puis **l'essayer sous Windows** : exporter un GLB à peau, un OBJ avec `.mtl` (« Enregistrer sous » et export en lot), un STL en GLB (le modèle doit être debout).
 2. **Rapport sur archive réelle** (un `.rpf` RPF9 de la copie légale du propriétaire, hors dépôt) : décide des deux découpeurs de pages RAGE et fait enfin passer un format de « synthétique » à « réel ».
-3. **Relancer `tools/fuzz-readers` sur le code des 7 commits** (lecture UV/matériaux glTF et OBJ, décodeur de drawables) : cet outil n'a pu les fuzzer que dans leur état antérieur.
-4. Export GLB de la peau (`JOINTS_0`/`WEIGHTS_0`, `skins`, nœuds d'os déduits des matrices de repos inverses) et lecture correspondante : `MeshData` porte déjà les os et poids, rien ne les écrit. Dépend des 7 commits.
-5. Sortie OBJ multi-fichiers (`.mtl` pour couleurs et matériaux) : demande une évolution de `ModelFormats.Write`, qui n'écrit aujourd'hui qu'un flux.
-6. **Validation visuelle sous Windows** : lancer l'application, ouvrir un `.glb`, un dossier, un ZIP, un `.rpf` ; décrire le rendu (M-9). M-6 et M-7 (WPF) ne sont pas testables sous Linux.
-7. P7-4 (formule de taille des ressources RPF7) : demande une archive réelle. Décodeurs de collision, squelette, animation, textures de dictionnaire : bloqués faute d'échantillons ou de décisions.
-8. Décisions à demander : déchiffrement (non par défaut), bibliothèque 3D ou lignes émulées (M-6), FBX ou non, licence.
-9. Hygiène : `src/GtaAll.App/Themes/Dark.xaml` n'est référencé nulle part d'après `grep` (à confirmer sous Windows avant de le supprimer) ; envisager `TreatWarningsAsErrors` dans `Directory.Build.props`.
+3. Lecture du `.mtl` (via `readSibling`) et des textures d'OBJ et de glTF ; les textures ne sont ni lues ni écrites.
+4. Peau : plus de 4 influences par sommet (garder les 4 plus fortes, renormalisées), plusieurs peaux, animations ; lecture itérative des hiérarchies de plus de 128 niveaux.
+5. **Validation visuelle sous Windows** : lancer l'application, ouvrir un `.glb`, un dossier, un ZIP, un `.rpf` ; décrire le rendu (M-9). M-6 et M-7 (WPF) ne sont pas testables sous Linux.
+6. P7-4 (formule de taille des ressources RPF7) : demande une archive réelle. Décodeurs de collision, squelette de jeu, animation, textures de dictionnaire : bloqués faute d'échantillons ou de décisions.
+7. Décisions à demander : déchiffrement (non par défaut), bibliothèque 3D ou lignes émulées (M-6), FBX ou non, licence.
+8. Hygiène : `src/GtaAll.App/Themes/Dark.xaml` n'est référencé nulle part d'après `grep` (à confirmer sous Windows avant de le supprimer) ; envisager `TreatWarningsAsErrors` dans `Directory.Build.props`.
 
 ## 9. Protocole de reprise
 1. Lire ce fichier, `docs/STATUT.md`, `docs/ARCHITECTURE.md`, `README.md`.

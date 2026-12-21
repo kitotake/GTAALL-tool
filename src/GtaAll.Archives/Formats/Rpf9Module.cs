@@ -39,7 +39,7 @@ public sealed class Rpf9Module : IResourceModule
                     ? new(SourceType.Rpf7, "RPF7 : navigation possible")
                     : new(SourceType.RpfOther, $"Index RPF7 protégé (tag 0x{header.Encryption:X8}); aucun déchiffrement n'est tenté");
             }
-            return new(SourceType.RpfOther, "Version RPF non prise en charge");
+            return new(SourceType.RpfOther, $"Signature RPF inconnue ({RpfSignature.Describe(b.AsSpan(0, Math.Min(n, 4)))}) : version non prise en charge");
         }
         catch (IOException) { return new(SourceType.RpfOther, "Illisible"); }
         catch (UnauthorizedAccessException) { return new(SourceType.RpfOther, "Accès refusé"); }

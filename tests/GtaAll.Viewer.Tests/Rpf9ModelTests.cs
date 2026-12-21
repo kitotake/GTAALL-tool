@@ -150,7 +150,7 @@ static class Rpf9ModelTests
         catch (Exception ex) { Check(false, $"GTA VI : décodeur synthétique a échoué ({ex.GetType().Name}: {ex.Message})"); }
     }
 
-    private static RageResourcePages SyntheticDrawable(string suffix = ".#dr", bool quantized = false, uint axisMode = 2, bool reverseWinding = false)
+    internal static RageResourcePages SyntheticDrawable(string suffix = ".#dr", bool quantized = false, uint axisMode = 2, bool reverseWinding = false)
     {
         var system = new byte[0x500];
         BinaryPrimitives.WriteUInt64LittleEndian(system.AsSpan(8, 8), 0x50000040);
